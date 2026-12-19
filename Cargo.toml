@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/remanim-core",
+    "crates/remanim-math",
+    "crates/remanim-render",
+    "crates/remanim-scene",
+    "crates/remanim-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/Hanzet22/ReManim"
+
+[workspace.dependencies]
+glam = "0.29"
+thiserror = "2"

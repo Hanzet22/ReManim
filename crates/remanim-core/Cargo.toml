@@ -1,0 +1,11 @@
+[package]
+name = "remanim-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core types for ReManim: points, mobjects, bezier utilities, rate functions"
+
+[dependencies]
+glam = { workspace = true }
+thiserror = { workspace = true }
