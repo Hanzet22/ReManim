@@ -41,6 +41,9 @@ pub enum MathNode {
     Sup { base: Box<MathNode>, sup: Box<MathNode> },
     /// Sub + superscript sekaligus (`x_i^2` / `msubsup`).
     SubSup { base: Box<MathNode>, sub: Box<MathNode>, sup: Box<MathNode> },
+    /// Koefisien binomial (padanan `\binom{n}{k}`): stack dengan
+    /// kurung tinggi, tanpa garis.
+    Binom { top: Box<MathNode>, bottom: Box<MathNode> },
     /// Spasi horizontal dalam em.
     Space(f32),
 }

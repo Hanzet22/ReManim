@@ -36,7 +36,15 @@ impl CubicBezier {
 
     /// Ambil sub-kurva pada rentang [a, b] (padanan
     /// `partial_bezier_points(points, a, b)`).
+    ///
+    /// Defensif: a & b di-clamp ke [0, 1], urutan otomatis dibalik
+    /// kalau a > b, dan a >= 1.0 tidak menimbulkan pembagian nol.
     pub fn partial(&self, a: f32, b: f32) -> CubicBezier {
+        let mut a = a.clamp(0.0, 1.0);
+        let mut b = b.clamp(0.0, 1.0);
+        if a > b {
+            std::mem::swap(&mut a, &mut b);
+        }
         if a <= 0.0 && b >= 1.0 {
             return *self;
         }
@@ -94,6 +102,29 @@ mod tests {
         let c = straight(Point3D::ZERO, Point3D::new(2.0, 4.0, 0.0));
         let p = c.partial(0.0, 1.0);
         assert!(approx(p.p0, c.p0) && approx(p.p3, c.p3));
+    }
+
+    #[test]
+    fn partial_defensive_edges() {
+        let c = straight(Point3D::ZERO, Point3D::new(2.0, 4.0, 0.0));
+        // a >= 1.0: tidak boleh NaN / panic (pembagian 1-a = 0)
+        let p = c.partial(1.0, 1.0);
+        assert!(p.p0.x.is_finite() && p.p3.x.is_finite());
+        assert!(approx(p.p0, c.p3) && approx(p.p3, c.p3));
+        // clamp: a=1.2, b=2.0 -> setara partial(1,1)
+        let p2 = c.partial(1.2, 2.0);
+        assert!(approx(p2.p0, c.p3));
+        // a > b -> otomatis dibalik: partial(0.8, 0.2) == partial(0.2, 0.8)
+        let rev = c.partial(0.8, 0.2);
+        let ord = c.partial(0.2, 0.8);
+        assert!(approx(rev.p0, ord.p0) && approx(rev.p3, ord.p3));
+        // nilai di luar [0,1] di-clamp
+        let cl = c.partial(-0.5, 1.5);
+        assert!(approx(cl.p0, c.p0) && approx(cl.p3, c.p3));
+        // ujung partial benar: partial(0.25, 0.75) mulai di titik t=0.25
+        let seg = c.partial(0.25, 0.75);
+        assert!(approx(seg.p0, c.point_at(0.25)));
+        assert!(approx(seg.p3, c.point_at(0.75)));
     }
 
     #[test]

@@ -9,7 +9,7 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - `NOTES.md` — catatan pengembangan (file ini)
 - `Cargo.toml` — workspace Cargo (multi-crate)
 - `crates/remanim-core` — Mobject, VMobject, bezier, shapes, align, rate functions
-- `crates/remanim-math` — Math text pipeline: LaTeX, KaTeX, MathML
+- `crates/remanim-math` — Math text pipeline: LaTeX, KaTeX, MathML + Text
 - `crates/remanim-render` — renderer raster (tiny-skia) dan video writer
 - `crates/remanim-scene` — Scene + Animation system
 - `crates/remanim-cli` — binary CLI `remanim` + contoh
@@ -49,10 +49,31 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - Layout engine ala TeX: spacing operator/relasi, pecahan dengan bar, sqrt dengan radical, script 30% lebih kecil, vertical extents
 - Font engine: `TtfGlyphFont` (outline TTF -> cubic bezier, quad->cubic conversion) + `BuiltinStrokeFont` geometris (digit seven-segment, π, ∞, ∑, ±, dll) + tofu fallback; `MathFont` = TTF -> builtin -> tofu
 - Dependency baru: `owned_ttf_parser 0.25` (satu-satunya; XML parser ditulis tangan)
-- **BUG FIX penting di raster.rs**: subpath putus (glyph multi-kontour) sebelumnya digabung polyline -> garis penghubung palsu; sekarang deteksi anchor break -> move_to
 - CLI: `remanim math [formula] [out.png]` — auto-deteksi MathML (diawali '<')
 - End-to-end verified: rumus kuadrat `x = \frac{-b \pm \sqrt{b^2-4ac}}{2a}` dan `∫_0^∞ e^{-x^2} dx` dirender benar dengan font DejaVu
 - 50 unit test hijau (`cargo test`)
+
+## Progress Fase 5 (2026-12-20) — Italic, binom, Text mobject
+- **Italic math letters**: `LayoutElem::Glyph` dapat flag `italic` (class Letter);
+  render pakai shear `x' = x + tan(13deg) * y` di ruang glyph — huruf math miring
+  seperti math italic sungguhan, `\text{}` tetap upright
+- **`\binom{n}{k}`**: parser (`\binom` + `\choose`) + `MathNode::Binom` +
+  layout stack tanpa bar + `LayoutElem::Paren` (kurung tinggi parameteris
+  sebagai kurva cubic, bulge = 0.22 * h)
+- **Text mobject** (`remanim-math/src/text.rs`): `TextRenderer` — string biasa
+  multi-baris (`\n`, tab = 4 spasi) -> `TextLayout` (posisi unit scene, size
+  tersimpan) -> `VMobject` fill solid; `center_offset()` untuk centering
+- **BUG FIX raster.rs (push ulang)**: fix subpath break ternyata belum pernah
+  masuk remote — glyph multi-kontour & text multi-glyph masih menghasilkan
+  garis penghubung palsu (wedge). Sekarang: anchor break -> move_to.
+  Ini penyebab artefak blob pada debug sebelumnya
+- **Hardening bezier `partial`**: clamp [0,1], swap otomatis a>b, guard
+  a >= 1.0 (tanpa NaN) + test edge case (partial(1,1), partial(0.8,0.2),
+  clamp di luar rentang)
+- CLI: `remanim text [string] [out.png]`
+- End-to-end verified: "ReManim / Pure-Rust vector animation engine" (2 baris
+  DejaVu bersih) dan `E = \binom{n}{k} · mc²` (italic + paren tinggi + superscript)
+- 61 unit test hijau (`cargo test`)
 
 ## TODO
 - [x] Setup workspace Cargo multi-crate
@@ -64,8 +85,9 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - [x] Animation system (Create, Transform, FadeIn/Out)
 - [x] Video writer (MP4 H.264 via ffmpeg subprocess)
 - [x] Math text render nyata (LaTeX/KaTeX/MathML -> glyph paths)
+- [x] Math lanjutan: italic letters + \binom (matrix/mtable menyusul)
+- [x] Text mobject (multi-baris, font TTF/builtin)
 - [ ] Mode interaktif ala ManimGL (winit + wgpu)
-- [ ] Math lanjutan: italic letters, \binom, \begin{matrix}, mtable
 - [ ] Binding NPM (napi-rs)
 - [ ] Binding JSR (wasm-bindgen)
 
