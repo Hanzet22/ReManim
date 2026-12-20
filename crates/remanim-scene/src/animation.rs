@@ -23,6 +23,7 @@ pub enum Target {
 #[derive(Debug, Clone)]
 pub enum Animation {
     /// Padanan `Create` (CE) / `ShowCreation` (GL): gambar path dari 0.
+    /// Pada family (MathTex/VGroup), glyph tergambar berurutan.
     Create {
         target: Target,
         duration: f32,
@@ -67,7 +68,15 @@ impl Animation {
     /// Mengembalikan kondisi mobject pada momen itu.
     fn apply_to(&self, m: &VMobject, p: f32) -> VMobject {
         match self {
-            Animation::Create { .. } => m.partial(p),
+            // Create di family (MathTex/VGroup): glyph tergambar
+            // berurutan mengikuti urutan DFS — padanan Write Manim.
+            Animation::Create { .. } => {
+                if m.submobjects.is_empty() {
+                    m.partial(p)
+                } else {
+                    m.partial_family(p)
+                }
+            }
             Animation::Transform { to, .. } => {
                 let (a, b) = align_data(m, to);
                 let mut out = a.interpolate_points(&b, p);
@@ -76,18 +85,66 @@ impl Animation {
                 out.fill_color = m.fill_color.lerp(to.fill_color, p);
                 out.fill_opacity = m.fill_opacity + (to.fill_opacity - m.fill_opacity) * p;
                 out.stroke_width = m.stroke_width + (to.stroke_width - m.stroke_width) * p;
+                // children: pairwise kalau jumlahnya sama; kalau beda,
+                // children target fade-in pada posisi akhirnya
+                if !m.submobjects.is_empty() && m.submobjects.len() == to.submobjects.len() {
+                    out.submobjects = m
+                        .submobjects
+                        .iter()
+                        .zip(&to.submobjects)
+                        .map(|(cm, ct)| {
+                            let (ca, cb) = align_data(cm, ct);
+                            let mut r = ca.interpolate_points(&cb, p);
+                            r.stroke_color = cm.stroke_color.lerp(ct.stroke_color, p);
+                            r.fill_color = cm.fill_color.lerp(ct.fill_color, p);
+                            r.fill_opacity =
+                                cm.fill_opacity + (ct.fill_opacity - cm.fill_opacity) * p;
+                            r.stroke_width =
+                                cm.stroke_width + (ct.stroke_width - cm.stroke_width) * p;
+                            r
+                        })
+                        .collect();
+                } else if !to.submobjects.is_empty() {
+                    out.submobjects = to
+                        .submobjects
+                        .iter()
+                        .map(|ct| {
+                            let mut r = ct.clone();
+                            r.stroke_opacity *= p;
+                            r.fill_opacity *= p;
+                            r
+                        })
+                        .collect();
+                } else if !m.submobjects.is_empty() {
+                    out.submobjects = m
+                        .submobjects
+                        .iter()
+                        .map(|cm| {
+                            let mut r = cm.clone();
+                            r.stroke_opacity *= 1.0 - p;
+                            r.fill_opacity *= 1.0 - p;
+                            r
+                        })
+                        .collect();
+                }
                 out
             }
             Animation::FadeIn { .. } => {
                 let mut out = m.clone();
-                out.stroke_opacity = out.stroke_opacity * p;
-                out.fill_opacity = out.fill_opacity * p;
+                out.stroke_opacity *= p;
+                out.fill_opacity *= p;
+                for sub in &mut out.submobjects {
+                    sub.scale_opacity(p);
+                }
                 out
             }
             Animation::FadeOut { .. } => {
                 let mut out = m.clone();
-                out.stroke_opacity = out.stroke_opacity * (1.0 - p);
-                out.fill_opacity = out.fill_opacity * (1.0 - p);
+                out.stroke_opacity *= 1.0 - p;
+                out.fill_opacity *= 1.0 - p;
+                for sub in &mut out.submobjects {
+                    sub.scale_opacity(1.0 - p);
+                }
                 out
             }
             Animation::Wait { .. } => m.clone(),
@@ -137,24 +194,22 @@ pub fn build_frame_mobjects(
     t: f32,
 ) -> Vec<VMobject> {
     let mut current: Vec<VMobject> = initial.to_vec();
-    let mut t_remaining = t;
+    let mut elapsed = 0.0;
 
+    // Timeline absolut: tiap animasi SELALU di-apply dengan p yang
+    // di-clamp ke [0,1] berdasarkan waktu mulainya. Efeknya:
+    // - animasi yang belum mulai (p=0): FadeIn invisible, Create
+    //   kosong, Transform di state awal — sama seperti Manim;
+    // - animasi yang sudah lewat (p=1): state finalnya terkunci.
     for anim in animations {
-        let dur = anim.duration();
-        // catatan: t == 0.0 berarti "awal animasi pertama" — animasi
-        // tetap di-apply dengan p=0 (Create di frame 0 = kosong, sama
-        // seperti Manim). Baru break kalau t sudah lewat (negatif).
-        if t_remaining < 0.0 {
-            break;
-        }
-        // Terapkan efek animasi sepenuhnya jika sudah lewat.
-        let p = (t_remaining / dur).clamp(0.0, 1.0);
+        let dur = anim.duration().max(1e-6);
+        let p = ((t - elapsed) / dur).clamp(0.0, 1.0);
         let eased = match anim {
             Animation::Wait { .. } => p,
             _ => (anim_rate(anim))(p),
         };
         apply_animation(&mut current, anim, eased);
-        t_remaining -= dur;
+        elapsed += dur;
     }
 
     current
@@ -230,6 +285,34 @@ mod tests {
         // tengah transform harus dekat origin (square & circle sama-sama centered)
         let mid_anchor = at_half.points()[0];
         assert!(mid_anchor.length() < 3.0);
+    }
+
+    #[test]
+    fn create_on_group_draws_sequentially() {
+        // group: 2 glyph masing2 1 kurva -> 2 kurva total
+        let g = remanim_core::mobject::VMobject::vgroup(vec![
+            remanim_core::shapes::line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0)),
+            remanim_core::shapes::line(Point3D::new(2.0, 0.0, 0.0), Point3D::new(3.0, 0.0, 0.0)),
+        ]);
+        let anim = builders::create(0);
+        let at_half = anim.apply_to(&g, 0.5);
+        // p=0.5 dari 2 kurva: glyph pertama penuh, kedua kosong
+        assert_eq!(at_half.submobjects[0].num_curves(), 1);
+        assert_eq!(at_half.submobjects[1].num_curves(), 0);
+        let at_full = anim.apply_to(&g, 1.0);
+        assert_eq!(at_full.submobjects[0].num_curves(), 1);
+        assert_eq!(at_full.submobjects[1].num_curves(), 1);
+    }
+
+    #[test]
+    fn fade_in_recurses_to_children() {
+        let g = remanim_core::mobject::VMobject::vgroup(vec![
+            remanim_core::shapes::line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0)),
+        ]);
+        let anim = builders::fade_in(0);
+        let at_half = anim.apply_to(&g, 0.5);
+        assert!((at_half.stroke_opacity - 0.5).abs() < 1e-6);
+        assert!((at_half.submobjects[0].stroke_opacity - 0.5).abs() < 1e-6);
     }
 
     #[test]
