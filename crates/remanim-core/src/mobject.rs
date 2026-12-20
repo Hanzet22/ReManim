@@ -436,12 +436,10 @@ impl VMobject {
 
     /// Interpolasi linier antara titik-titik self dan `other`
     /// (keduanya harus sudah di-align). Dipakai `Transform`.
+    /// Delegasi ke [`crate::bezier::pointwise`].
     pub fn interpolate_points(&self, other: &VMobject, t: f32) -> VMobject {
         let mut out = self.clone();
-        let n = self.points.len().min(other.points.len());
-        for i in 0..n {
-            out.points[i] = self.points[i].lerp(other.points[i], t);
-        }
+        out.points = crate::bezier::pointwise(&self.points, &other.points, t);
         out
     }
 
