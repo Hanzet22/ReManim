@@ -26,7 +26,7 @@ pub fn parse(src: &str) -> Result<MathNode, String> {
     let mut p = Parser { tokens, pos: 0 };
     let items = p.parse_sequence()?;
     if p.pos < p.tokens.len() {
-        return Err(format!("tanda '}' tidak dipasangkan (posisi {})", p.pos));
+        return Err(format!("tanda '}}' tidak dipasangkan (posisi {})", p.pos));
     }
     Ok(MathNode::Row(items))
 }
