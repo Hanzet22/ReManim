@@ -48,8 +48,25 @@ required by the MIT License. The upstream projects remain available under
 their own MIT licenses; ReManim's Rust implementation is licensed under the
 AGPL-3.0.
 
+## Bundled font assets
+
+This repository also bundles **630 third-party font families** (**6,200 font
+files** across `.ttf`, `.otf`, `.woff2`, and `.woff`) under
+[`assets/fonts/`](assets/fonts/), sourced from Fontesk under the **SIL Open
+Font License (OFL)** (624 OFL 1.1, 5 OFL 1.0, 1 unspecified OFL).
+
+These font assets remain licensed under their respective **SIL Open Font
+Licenses** (not AGPL-3.0-only). Under the SIL OFL, they may be used,
+studied, modified, bundled, embedded, and redistributed with software, but
+**may not be sold by themselves**, and any derivative fonts must respect
+the original authors' Reserved Font Names (RFN). Per-family copyright lines
+and license texts are stored in
+[`assets/fonts/Licenses/OFL/`](assets/fonts/Licenses/OFL/) and
+[`assets/fonts/Metadata/fontesk-ofl-manifest.json`](assets/fonts/Metadata/fontesk-ofl-manifest.json).
+
 ## Third-party components
 
-Rust crates compiled into ReManim, and external runtime dependencies invoked
-by it (FFmpeg, system fonts), are listed with licenses and copyright notices
-in [THIRD-PARTY-NOTICE.md](THIRD-PARTY-NOTICE.md).
+Rust crates compiled into ReManim, bundled font assets (`assets/fonts/`), and
+external runtime dependencies invoked by it (FFmpeg, system fonts) are
+listed with licenses and copyright notices in
+[THIRD-PARTY-NOTICE.md](THIRD-PARTY-NOTICE.md).

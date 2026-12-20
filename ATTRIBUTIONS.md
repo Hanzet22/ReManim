@@ -54,11 +54,28 @@ algorithms, which is why its license carries a Google copyright line.
 - **FFmpeg** - invoked as an external subprocess by `remanim-render`
   (`VideoWriter`) and `remanim-cli` to encode MP4 (H.264) video. It is not
   linked, embedded, or distributed by ReManim; users install it themselves.
-- **System fonts** - glyph outlines are loaded at runtime from TTF files
-  found on the system (`fonts/DejaVuSans.ttf`, common system font paths, or
-  the `REMANIM_FONT_FILE` environment variable). No font file ships with this
-  repository. DejaVu Sans is (c) Bitstream Inc., Tavmjong Bah, and the DejaVu
-  contributors (Bitstream Vera license plus public-domain additions).
+- **System fonts** - glyph outlines can also be loaded at runtime from TTF
+  files found on the system (`fonts/DejaVuSans.ttf`, common system font paths,
+  or the `REMANIM_FONT_FILE` environment variable) in addition to the bundled
+  font collection below. DejaVu Sans is (c) Bitstream Inc., Tavmjong Bah, and
+  the DejaVu contributors (Bitstream Vera license plus public-domain
+  additions).
+
+## Bundled font assets (Fontesk OFL collection)
+
+ReManim bundles a curated collection of **630 open-source font families**
+(**6,200 font files** across `.ttf`, `.otf`, `.woff2`, and `.woff`, totaling
+~904 MB) under [`assets/fonts/`](assets/fonts/), sourced from
+[Fontesk](https://fontesk.com/) under the **SIL Open Font License (OFL)**.
+
+- **Designers & copyright holders:** Individual designer credits, copyright
+  notices, and source URLs for all 630 families are preserved in
+  [`assets/fonts/Metadata/fontesk-ofl-manifest.json`](assets/fonts/Metadata/fontesk-ofl-manifest.json)
+  and per-family `.txt` files inside each family directory.
+- **License texts:** Verbatim per-family license files live in
+  [`assets/fonts/Licenses/OFL/`](assets/fonts/Licenses/OFL/) (624 families
+  under OFL 1.1, 5 under OFL 1.0, and 1 OFL family with an unspecified
+  version).
 
 ## Thanks
 
