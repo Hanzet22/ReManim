@@ -1,13 +1,15 @@
 //! ReManim CLI.
 //!
 //! Subcommands:
-//! - `demo`              : render 3 frame PNG dari demo scene
-//! - `render [out.mp4]`  : render seluruh timeline demo scene jadi MP4 (ffmpeg)
-//! - `version`           : info versi
+//! - `demo`                        : render 3 frame PNG dari demo scene
+//! - `render [out.mp4]`            : render seluruh timeline demo scene jadi MP4 (ffmpeg)
+//! - `math [formula] [out.png]`    : render formula LaTeX/KaTeX/MathML jadi PNG
+//! - `version`                     : info versi
 
 use remanim_core::mobject::Rgba;
 use remanim_core::point::Point3D;
 use remanim_core::shapes::{circle, square};
+use remanim_math::{MathSource, MathTextRenderer, ReMathRenderer};
 use remanim_render::{FrameSize, RasterRenderer, VideoWriter};
 use remanim_scene::animation::builders;
 use remanim_scene::Scene;
@@ -18,6 +20,7 @@ fn main() {
     match args.first().map(|s| s.as_str()) {
         Some("demo") => cmd_demo(),
         Some("render") => cmd_render(args.get(1).map(|s| s.as_str())),
+        Some("math") => cmd_math(args.get(1).map(|s| s.as_str()), args.get(2).map(|s| s.as_str())),
         Some("version") | Some("--version") | Some("-V") => cmd_version(),
         _ => help(),
     }
@@ -27,15 +30,20 @@ fn help() {
     println!("remanim v0.1.0 — port gabungan ManimCE + ManimGL ke Rust");
     println!();
     println!("Pemakaian:");
-    println!("  remanim demo              render 3 frame PNG demo scene");
-    println!("  remanim render [out.mp4]  render demo scene jadi video MP4 (via ffmpeg)");
-    println!("  remanim version           info versi");
+    println!("  remanim demo                    render 3 frame PNG demo scene");
+    println!("  remanim render [out.mp4]        render demo scene jadi video MP4 (via ffmpeg)");
+    println!("  remanim math [formula] [out.png] render formula math jadi PNG");
+    println!("                                  (mulai dengan '<' = MathML, default LaTeX)");
+    println!("  remanim version                 info versi");
 }
 
 fn cmd_version() {
     println!("remanim v0.1.0");
     println!("crates: remanim-core, remanim-math, remanim-render, remanim-scene, remanim-cli");
 }
+
+/// Formula demo: rumus kuadrat klasik.
+const DEFAULT_FORMULA: &str = r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}";
 
 /// Demo scene: Create lingkaran kuning -> Transform jadi persegi biru
 /// -> Wait -> FadeOut. Padanan alur `self.play(...)` Manim.
@@ -114,5 +122,65 @@ fn cmd_render(out: Option<&str>) {
             eprintln!("gagal encode video: {e}");
             std::process::exit(1);
         }
+    }
+}
+
+/// Render formula math jadi PNG.
+/// Input diawali '<' -> MathML, selain itu LaTeX/KaTeX.
+fn cmd_math(formula: Option<&str>, out: Option<&str>) {
+    let src = formula.unwrap_or(DEFAULT_FORMULA);
+    let out_path = out.unwrap_or("output/math.png");
+
+    let renderer = ReMathRenderer::with_default_font();
+    if !renderer_has_ttf(&renderer) {
+        println!("(catatan: font TTF sistem tidak ketemu, pakai builtin geometric font)");
+    }
+
+    let source = if src.trim_start().starts_with('<') {
+        MathSource::MathML(src.to_string())
+    } else {
+        MathSource::Latex(src.to_string())
+    };
+
+    let rendered = match renderer.render(&source) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("parse gagal: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let mut vms = rendered.to_vmobjects(Rgba::WHITE);
+    // geser ke origin (center berdasarkan bbox semua titik)
+    let (dx, dy) = rendered.center_offset();
+    for v in vms.iter_mut() {
+        v.shift(Point3D::new(dx, dy, 0.0));
+    }
+
+    std::fs::create_dir_all("output").ok();
+    let px = RasterRenderer::new(FrameSize::hd());
+    match px.save_png(&vms, Path::new(out_path)) {
+        Ok(()) => println!(
+            "math: {} glyph -> {out_path} ({} vmobject)",
+            rendered.layout.glyph_count(),
+            vms.len()
+        ),
+        Err(e) => {
+            eprintln!("render gagal: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Cek ketersediaan TTF (tanpa expose tipe internal).
+fn renderer_has_ttf(r: &ReMathRenderer) -> bool {
+    // render huruf sederhana; kalau glyph 'x' ada = font sistem aktif
+    let probe = r.render(&MathSource::Latex("x".to_string())).ok();
+    match probe {
+        Some(p) => {
+            let vms = p.to_vmobjects(Rgba::WHITE);
+            vms.iter().any(|v| v.num_curves() > 2) // 'x' TTF punya banyak kurva
+        }
+        None => false,
     }
 }

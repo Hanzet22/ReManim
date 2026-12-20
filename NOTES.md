@@ -41,6 +41,19 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - 18 unit test hijau (`cargo test`), termasuk test encode MP4
 - Zero dependency baru: ffmpeg dipanggil sebagai subprocess
 
+## Progress Fase 4 (2026-12-20) — Math text pipeline nyata
+- `MathNode` tree: Row/Symbol/Frac/Sqrt/Sub/Sup/SubSup/Space + SymbolClass (Letter, Digit, Operator, Relation, Open, Close, Punct)
+- Parser **LaTeX subset** bawaan: `{}`, `^ _`, `\frac \sqrt \text \left \right`, 40+ simbol (`\pi \pm \infty \sum \int ...`), spasi `\, \quad`
+- Parser **MathML** bawaan: XML tokenizer tangan (tanpa dependency), support `mi mn mo mfrac msqrt msub msup msubsup mspace mrow`, entity & numeric refs
+- **KaTeX lewat jalur LaTeX** (sintaks KaTeX = subset LaTeX)
+- Layout engine ala TeX: spacing operator/relasi, pecahan dengan bar, sqrt dengan radical, script 30% lebih kecil, vertical extents
+- Font engine: `TtfGlyphFont` (outline TTF -> cubic bezier, quad->cubic conversion) + `BuiltinStrokeFont` geometris (digit seven-segment, π, ∞, ∑, ±, dll) + tofu fallback; `MathFont` = TTF -> builtin -> tofu
+- Dependency baru: `owned_ttf_parser 0.25` (satu-satunya; XML parser ditulis tangan)
+- **BUG FIX penting di raster.rs**: subpath putus (glyph multi-kontour) sebelumnya digabung polyline -> garis penghubung palsu; sekarang deteksi anchor break -> move_to
+- CLI: `remanim math [formula] [out.png]` — auto-deteksi MathML (diawali '<')
+- End-to-end verified: rumus kuadrat `x = \frac{-b \pm \sqrt{b^2-4ac}}{2a}` dan `∫_0^∞ e^{-x^2} dx` dirender benar dengan font DejaVu
+- 50 unit test hijau (`cargo test`)
+
 ## TODO
 - [x] Setup workspace Cargo multi-crate
 - [x] Skeleton remanim-core (Point3D, Mobject, VMobject, bezier, rate functions)
@@ -50,8 +63,9 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - [x] Renderer PNG offline (tiny-skia)
 - [x] Animation system (Create, Transform, FadeIn/Out)
 - [x] Video writer (MP4 H.264 via ffmpeg subprocess)
+- [x] Math text render nyata (LaTeX/KaTeX/MathML -> glyph paths)
 - [ ] Mode interaktif ala ManimGL (winit + wgpu)
-- [ ] Math text render nyata (LaTeX/KaTeX/MathML -> glyph paths)
+- [ ] Math lanjutan: italic letters, \binom, \begin{matrix}, mtable
 - [ ] Binding NPM (napi-rs)
 - [ ] Binding JSR (wasm-bindgen)
 
