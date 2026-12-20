@@ -3,7 +3,7 @@
 //! KaTeX juga lewat sini: sintaks KaTeX adalah subset LaTeX, jadi satu
 //! parser menutup kedua format. Subset yang didukung:
 //! - grup `{...}`, subscript `_`, superscript `^`
-//! - `\frac`, `\dfrac`, `\tfrac`, `\sqrt`, `\text`
+//! - `\frac`, `\dfrac`, `\tfrac`, `\sqrt`, `\text`, `\binom`
 //! - simbol: `\pi \alpha \beta \theta \lambda \Sigma \Omega \infty \sum
 //!   \int \partial \pm \times \cdot \div \le \ge \ne \approx \infty` dll.
 //! - spasi: `\, \; \: \quad \qquad`, delimiter `\left( \right)`
@@ -192,6 +192,17 @@ impl Parser {
                 let num = self.parse_arg()?;
                 let den = self.parse_arg()?;
                 Ok(MathNode::Frac { num: Box::new(num), den: Box::new(den) })
+            }
+            "binom" => {
+                let top = self.parse_arg()?;
+                let bottom = self.parse_arg()?;
+                Ok(MathNode::Binom { top: Box::new(top), bottom: Box::new(bottom) })
+            }
+            "choose" => {
+                // TeX lama: a \choose b — treat seperti binom dua argumen
+                let top = self.parse_arg()?;
+                let bottom = self.parse_arg()?;
+                Ok(MathNode::Binom { top: Box::new(top), bottom: Box::new(bottom) })
             }
             "sqrt" => {
                 let body = self.parse_arg()?;
@@ -431,6 +442,27 @@ mod tests {
                 assert_eq!(items.len(), 3);
                 assert_eq!(items[0], MathNode::Symbol { ch: '(', class: Open });
                 assert_eq!(items[2], MathNode::Symbol { ch: ')', class: Close });
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn binom_parse() {
+        let n = parse(r"\binom{n}{k}").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert_eq!(items.len(), 1);
+                match &items[0] {
+                    MathNode::Binom { top, bottom } => {
+                        // argumen {n} di-parse sebagai Row([Symbol n])
+                        assert!(matches!(**top, MathNode::Row(ref inner)
+                            if matches!(inner[0], MathNode::Symbol { ch: 'n', .. }))); 
+                        assert!(matches!(**bottom, MathNode::Row(ref inner)
+                            if matches!(inner[0], MathNode::Symbol { ch: 'k', .. }))); 
+                    }
+                    other => panic!("harus Binom, dapat {other:?}"),
+                }
             }
             _ => panic!("harus Row"),
         }
