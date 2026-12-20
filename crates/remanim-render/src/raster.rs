@@ -9,9 +9,8 @@ use remanim_core::mobject::{Rgba, VMobject};
 use remanim_core::point::Point3D;
 use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
 
-/// Ukuran frame Manim (unit scene).
-pub const FRAME_WIDTH: f32 = 14.2222;
-pub const FRAME_HEIGHT: f32 = 8.0;
+/// Ukuran frame Manim (unit scene) — re-export konstanta core.
+pub use remanim_core::point::{FRAME_HEIGHT, FRAME_WIDTH};
 
 /// Background default Manim (hitam).
 pub const BACKGROUND: Rgba = Rgba::BLACK;
@@ -83,49 +82,53 @@ impl RasterRenderer {
 
         let t = Transform::identity();
         for v in vmobjects {
-            if v.points().is_empty() {
-                continue;
-            }
-            let path = self.vmobject_to_path(v);
-            let path = match path {
-                Some(p) => p,
-                None => continue,
-            };
+            self.draw_vmobject(&mut pixmap, v, t);
+        }
+        pixmap
+    }
 
-            // Fill dulu (di bawah), lalu stroke di atasnya — urutan Manim.
-            if v.fill_opacity > 0.0 {
-                let c = to_color(v.fill_color, v.fill_opacity);
-                if let Some(color) = c {
-                    let paint = Paint {
-                        shader: tiny_skia::Shader::SolidColor(color),
-                        anti_alias: true,
-                        ..Default::default()
-                    };
-                    pixmap.fill_path(&path, &paint, FillRule::EvenOdd, t, None);
+    /// Gambar satu VMobject (fill + stroke), lalu recurse ke
+    /// submobjects — urutan DFS seperti Manim (self dulu, lalu anak).
+    fn draw_vmobject(&self, pixmap: &mut Pixmap, v: &VMobject, t: Transform) {
+        if !v.points().is_empty() {
+            if let Some(path) = self.vmobject_to_path(v) {
+                // Fill dulu (di bawah), lalu stroke di atasnya — urutan Manim.
+                if v.fill_opacity > 0.0 {
+                    let c = to_color(v.fill_color, v.fill_opacity);
+                    if let Some(color) = c {
+                        let paint = Paint {
+                            shader: tiny_skia::Shader::SolidColor(color),
+                            anti_alias: true,
+                            ..Default::default()
+                        };
+                        pixmap.fill_path(&path, &paint, FillRule::EvenOdd, t, None);
+                    }
                 }
-            }
 
-            if v.stroke_width > 0.0 && v.stroke_opacity > 0.0 {
-                let c = to_color(v.stroke_color, v.stroke_opacity);
-                if let Some(color) = c {
-                    // Konvensi ManimCE: stroke_width dalam PIXEL layar,
-                    // tidak diskalakan dengan resolusi.
-                    let stroke = Stroke {
-                        width: v.stroke_width,
-                        line_cap: tiny_skia::LineCap::Round,
-                        line_join: tiny_skia::LineJoin::Round,
-                        ..Default::default()
-                    };
-                    let paint = Paint {
-                        shader: tiny_skia::Shader::SolidColor(color),
-                        anti_alias: true,
-                        ..Default::default()
-                    };
-                    pixmap.stroke_path(&path, &paint, &stroke, t, None);
+                if v.stroke_width > 0.0 && v.stroke_opacity > 0.0 {
+                    let c = to_color(v.stroke_color, v.stroke_opacity);
+                    if let Some(color) = c {
+                        // Konvensi ManimCE: stroke_width dalam PIXEL layar,
+                        // tidak diskalakan dengan resolusi.
+                        let stroke = Stroke {
+                            width: v.stroke_width,
+                            line_cap: tiny_skia::LineCap::Round,
+                            line_join: tiny_skia::LineJoin::Round,
+                            ..Default::default()
+                        };
+                        let paint = Paint {
+                            shader: tiny_skia::Shader::SolidColor(color),
+                            anti_alias: true,
+                            ..Default::default()
+                        };
+                        pixmap.stroke_path(&path, &paint, &stroke, t, None);
+                    }
                 }
             }
         }
-        pixmap
+        for sub in &v.submobjects {
+            self.draw_vmobject(pixmap, sub, t);
+        }
     }
 
     /// Bangun Path tiny-skia dari kurva-kurva VMobject, langsung dalam
