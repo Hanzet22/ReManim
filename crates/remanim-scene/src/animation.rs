@@ -141,7 +141,10 @@ pub fn build_frame_mobjects(
 
     for anim in animations {
         let dur = anim.duration();
-        if t_remaining <= 0.0 {
+        // catatan: t == 0.0 berarti "awal animasi pertama" — animasi
+        // tetap di-apply dengan p=0 (Create di frame 0 = kosong, sama
+        // seperti Manim). Baru break kalau t sudah lewat (negatif).
+        if t_remaining < 0.0 {
             break;
         }
         // Terapkan efek animasi sepenuhnya jika sudah lewat.
@@ -238,9 +241,12 @@ mod tests {
             builders::transform(0, c),
             builders::fade_out(0),
         ];
-        // t=0: belum ada animasi
+        // t=0: Create baru mulai -> path kosong (kayak Manim frame pertama)
         let at0 = build_frame_mobjects(&[l.clone()], &anims, 0.0);
-        assert_eq!(at0[0].num_curves(), 1);
+        assert_eq!(at0[0].num_curves(), 0);
+        // t=0.5: Create setengah jalan -> sebagian path muncul
+        let at_half = build_frame_mobjects(&[l.clone()], &anims, 0.5);
+        assert!(at_half[0].num_curves() >= 1);
         // t setelah semua: fade_out penuh -> opacity 0
         let atend = build_frame_mobjects(&[l.clone()], &anims, 10.0);
         assert!(atend[0].stroke_opacity < 0.01);

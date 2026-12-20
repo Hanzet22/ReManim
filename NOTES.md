@@ -31,6 +31,16 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - Contoh: `cargo run -p remanim-cli --example render_shapes` -> 3 PNG (t=0, 0.5, 1)
 - 15 unit test hijau (`cargo test`)
 
+## Progress Fase 3 (2026-12-20)
+- Video writer: `VideoWriter` (frame PNG -> MP4 H.264 via ffmpeg subprocess,
+  `libx264 -pix_fmt yuv420p -movflags +faststart`, temp dir auto-cleanup)
+- `RasterRenderer::render_png_bytes` untuk pipeline frame -> PNG bytes
+- Fix semantik timeline: `t=0` sekarang = awal animasi pertama (Create frame 0 kosong, kayak Manim)
+- CLI subcommands: `demo` (3 frame PNG), `render [out.mp4]` (seluruh timeline -> MP4), `version`
+- End-to-end verified: 103 frame 1920x1080 @ 30fps -> MP4 3.43s (h264, diverifikasi ffprobe)
+- 18 unit test hijau (`cargo test`), termasuk test encode MP4
+- Zero dependency baru: ffmpeg dipanggil sebagai subprocess
+
 ## TODO
 - [x] Setup workspace Cargo multi-crate
 - [x] Skeleton remanim-core (Point3D, Mobject, VMobject, bezier, rate functions)
@@ -39,7 +49,7 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - [x] Align data antar VMobject untuk Transform
 - [x] Renderer PNG offline (tiny-skia)
 - [x] Animation system (Create, Transform, FadeIn/Out)
-- [ ] Video writer (MP4 via ffmpeg / rav1e)
+- [x] Video writer (MP4 H.264 via ffmpeg subprocess)
 - [ ] Mode interaktif ala ManimGL (winit + wgpu)
 - [ ] Math text render nyata (LaTeX/KaTeX/MathML -> glyph paths)
 - [ ] Binding NPM (napi-rs)
