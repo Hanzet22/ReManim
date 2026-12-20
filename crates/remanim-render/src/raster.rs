@@ -130,6 +130,13 @@ impl RasterRenderer {
 
     /// Bangun Path tiny-skia dari kurva-kurva VMobject, langsung dalam
     /// koordinat pixel.
+    ///
+    /// Penting: kurva berturut-turut hanya tersambung kalau anchor-nya
+    /// kontinu (p3 == p0 berikutnya, konvensi Manim). Kalau putus
+    /// (glyph multi-kontour, mis. 'b' punya badan + lubang; atau glyph
+    /// berbeda dalam satu VMobject text), mulai subpath baru dengan
+    /// move_to — kalau tidak, muncul garis penghubung palsu antar
+    /// kontour (blob/wedge).
     fn vmobject_to_path(&self, v: &VMobject) -> Option<Path> {
         let curves: Vec<CubicBezier> = v.curves();
         if curves.is_empty() {
@@ -139,11 +146,18 @@ impl RasterRenderer {
         let (x0, y0) = map(curves[0].p0);
         let mut pb = PathBuilder::new();
         pb.move_to(x0, y0);
+        let mut cur = curves[0].p0;
         for c in &curves {
+            if (c.p0 - cur).length_squared() > 1e-10 {
+                // subpath putus -> mulai kontour baru
+                let (nx, ny) = map(c.p0);
+                pb.move_to(nx, ny);
+            }
             let (x1, y1) = map(c.p1);
             let (x2, y2) = map(c.p2);
             let (x3, y3) = map(c.p3);
             pb.cubic_to(x1, y1, x2, y2, x3, y3);
+            cur = c.p3;
         }
         if v.is_closed() {
             pb.close();

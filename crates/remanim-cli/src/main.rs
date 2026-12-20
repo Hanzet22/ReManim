@@ -4,12 +4,13 @@
 //! - `demo`                        : render 3 frame PNG dari demo scene
 //! - `render [out.mp4]`            : render seluruh timeline demo scene jadi MP4 (ffmpeg)
 //! - `math [formula] [out.png]`    : render formula LaTeX/KaTeX/MathML jadi PNG
+//! - `text [string] [out.png]`     : render teks biasa jadi PNG (multi-baris via \n)
 //! - `version`                     : info versi
 
 use remanim_core::mobject::Rgba;
 use remanim_core::point::Point3D;
 use remanim_core::shapes::{circle, square};
-use remanim_math::{MathSource, MathTextRenderer, ReMathRenderer};
+use remanim_math::{MathSource, MathTextRenderer, ReMathRenderer, TextRenderer};
 use remanim_render::{FrameSize, RasterRenderer, VideoWriter};
 use remanim_scene::animation::builders;
 use remanim_scene::Scene;
@@ -21,6 +22,7 @@ fn main() {
         Some("demo") => cmd_demo(),
         Some("render") => cmd_render(args.get(1).map(|s| s.as_str())),
         Some("math") => cmd_math(args.get(1).map(|s| s.as_str()), args.get(2).map(|s| s.as_str())),
+        Some("text") => cmd_text(args.get(1).map(|s| s.as_str()), args.get(2).map(|s| s.as_str())),
         Some("version") | Some("--version") | Some("-V") => cmd_version(),
         _ => help(),
     }
@@ -34,6 +36,7 @@ fn help() {
     println!("  remanim render [out.mp4]        render demo scene jadi video MP4 (via ffmpeg)");
     println!("  remanim math [formula] [out.png] render formula math jadi PNG");
     println!("                                  (mulai dengan '<' = MathML, default LaTeX)");
+    println!("  remanim text [string] [out.png] render teks biasa jadi PNG");
     println!("  remanim version                 info versi");
 }
 
@@ -182,5 +185,33 @@ fn renderer_has_ttf(r: &ReMathRenderer) -> bool {
             vms.iter().any(|v| v.num_curves() > 2) // 'x' TTF punya banyak kurva
         }
         None => false,
+    }
+}
+
+/// Render teks biasa (multi-baris via \n) jadi PNG.
+fn cmd_text(text: Option<&str>, out: Option<&str>) {
+    let s = text.unwrap_or("ReManim\nPure-Rust vector animation engine");
+    let out_path = out.unwrap_or("output/text.png");
+
+    let tr = TextRenderer::with_default_font();
+    let layout = tr.layout(s);
+    let mut vm = tr.render(s, Rgba::WHITE);
+
+    // center di origin
+    let (dx, dy) = tr.center_offset(s);
+    vm.shift(Point3D::new(dx, dy, 0.0));
+
+    std::fs::create_dir_all("output").ok();
+    let px = RasterRenderer::new(FrameSize::hd());
+    match px.save_png(&[vm], Path::new(out_path)) {
+        Ok(()) => println!(
+            "text: {} glyph, {} baris -> {out_path}",
+            layout.glyphs.len(),
+            layout.lines
+        ),
+        Err(e) => {
+            eprintln!("render gagal: {e}");
+            std::process::exit(1);
+        }
     }
 }
