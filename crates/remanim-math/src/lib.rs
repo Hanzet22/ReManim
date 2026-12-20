@@ -23,6 +23,7 @@ pub mod glyphfont;
 pub mod latex;
 pub mod layout;
 pub mod mathml;
+pub mod mathtex;
 pub mod node;
 pub mod pipeline;
 pub mod text;
@@ -34,4 +35,5 @@ pub use node::{MathNode, SymbolClass};
 pub use pipeline::{
     MathSource, MathTextRenderer, ReMathRenderer, RenderedMath, DEFAULT_FONT_SIZE,
 };
+pub use mathtex::{tex, tex_family, MathTex};
 pub use text::{TextLayout, TextRenderer, DEFAULT_TEXT_SIZE};

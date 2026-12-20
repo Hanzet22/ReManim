@@ -139,6 +139,40 @@ impl TextRenderer {
         text_vmobject(s, &*self.font, self.size, color)
     }
 
+    /// Render sebagai FAMILY: satu submobject per glyph — dipakai
+    /// animasi Write agar huruf muncul berurutan.
+    pub fn render_family(&self, s: &str, color: Rgba) -> VMobject {
+        let layout = layout_text(s, &*self.font, self.size);
+        let s_scale = layout.size;
+        let children: Vec<VMobject> = layout
+            .glyphs
+            .iter()
+            .map(|(ch, x, y)| {
+                let mut v = VMobject::new();
+                v.set_from_curves(
+                    self.font
+                        .curves(*ch)
+                        .iter()
+                        .map(|c| {
+                            let t = |p: Point3D| {
+                                Point3D::new(p.x * s_scale + x, p.y * s_scale + y, 0.0)
+                            };
+                            CubicBezier { p0: t(c.p0), p1: t(c.p1), p2: t(c.p2), p3: t(c.p3) }
+                        })
+                        .collect(),
+                );
+                v.fill_color = color;
+                v.fill_opacity = 1.0;
+                v.stroke_width = 0.0;
+                v
+            })
+            .collect();
+        let mut parent = VMobject::vgroup(children);
+        let (dx, dy) = layout.center_offset(&*self.font);
+        parent.shift(Point3D::new(dx, dy, 0.0));
+        parent
+    }
+
     /// Layout saja (tanpa curves) — untuk positioning/ukuran.
     pub fn layout(&self, s: &str) -> TextLayout {
         layout_text(s, &*self.font, self.size)
