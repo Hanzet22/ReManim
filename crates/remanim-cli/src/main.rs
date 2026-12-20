@@ -5,12 +5,13 @@
 //! - `render [out.mp4]`            : render seluruh timeline demo scene jadi MP4 (ffmpeg)
 //! - `math [formula] [out.png]`    : render formula LaTeX/KaTeX/MathML jadi PNG
 //! - `text [string] [out.png]`     : render teks biasa jadi PNG (multi-baris via \n)
+//! - `formula`                     : demo scene MathTex + Write animation
 //! - `version`                     : info versi
 
 use remanim_core::mobject::Rgba;
-use remanim_core::point::Point3D;
+use remanim_core::point::{DOWN, Point3D, UP};
 use remanim_core::shapes::{circle, square};
-use remanim_math::{MathSource, MathTextRenderer, ReMathRenderer, TextRenderer};
+use remanim_math::{MathSource, MathTextRenderer, MathTex, ReMathRenderer, TextRenderer};
 use remanim_render::{FrameSize, RasterRenderer, VideoWriter};
 use remanim_scene::animation::builders;
 use remanim_scene::Scene;
@@ -23,6 +24,7 @@ fn main() {
         Some("render") => cmd_render(args.get(1).map(|s| s.as_str())),
         Some("math") => cmd_math(args.get(1).map(|s| s.as_str()), args.get(2).map(|s| s.as_str())),
         Some("text") => cmd_text(args.get(1).map(|s| s.as_str()), args.get(2).map(|s| s.as_str())),
+        Some("formula") => cmd_formula(),
         Some("version") | Some("--version") | Some("-V") => cmd_version(),
         _ => help(),
     }
@@ -37,6 +39,7 @@ fn help() {
     println!("  remanim math [formula] [out.png] render formula math jadi PNG");
     println!("                                  (mulai dengan '<' = MathML, default LaTeX)");
     println!("  remanim text [string] [out.png] render teks biasa jadi PNG");
+    println!("  remanim formula                 demo scene MathTex + Write animation");
     println!("  remanim version                 info versi");
 }
 
@@ -213,5 +216,43 @@ fn cmd_text(text: Option<&str>, out: Option<&str>) {
             eprintln!("render gagal: {e}");
             std::process::exit(1);
         }
+    }
+}
+
+/// Demo scene formula: MathTex di-Write, lalu label teks FadeIn di
+/// bawahnya — padanan `self.play(Write(formula), FadeIn(label))`.
+fn cmd_formula() {
+    std::fs::create_dir_all("output").expect("buat dir output");
+
+    let formula = match MathTex::new(r"\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}") {
+        Ok(m) => m.into_vmobject(),
+        Err(e) => {
+            eprintln!("render formula gagal: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut formula = formula;
+    formula.to_edge(UP, 0.6);
+
+    let mut label = remanim_math::tex("Gaussian integral — rendered by pure Rust", Rgba::YELLOW);
+    label.next_to(&formula, DOWN, 0.4);
+
+    let mut scene = Scene::new();
+    scene.add(formula);
+    scene.add(label);
+    scene.play(builders::create(0));
+    scene.play(builders::fade_in(1));
+
+    let renderer = RasterRenderer::new(FrameSize::hd());
+    for (name, t) in [
+        ("output/formula_writing.png", 0.8),
+        ("output/formula_done.png", 1.5),
+        ("output/formula_labeled.png", 2.2),
+    ] {
+        let mobjects = scene.mobjects_at_time(t);
+        renderer
+            .save_png(&mobjects, Path::new(name))
+            .expect("render gagal");
+        println!("rendered {name} (t={t}s)");
     }
 }

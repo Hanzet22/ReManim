@@ -75,6 +75,40 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
   DejaVu bersih) dan `E = \binom{n}{k} · mc²` (italic + paren tinggi + superscript)
 - 61 unit test hijau (`cargo test`)
 
+## Progress Fase 6 (2026-12-20) — Submobjects, VGroup, positioning, MathTex
+- **VMobject submobjects**: hierarki family ala Manim — `VMobject::vgroup()`,
+  shift/scale/opacity rekursif, `bounding_box()` family, `center()` =
+  bbox center (padanan `get_center()`), `width()`/`height()`
+- **Positioning API**: `move_to`, `next_to(other, dir, buff)`,
+  `to_edge(dir, buff)`, `align_to` + konstanta `UP DOWN LEFT RIGHT UL UR DL DR
+  ORIGIN FRAME_WIDTH FRAME_HEIGHT DEFAULT_BUFF` di `core::point`
+  (render crate re-export dari core)
+- **MathTex & Tex** (`math/mathtex.rs`): `MathTex::new(r"...")` -> VMobject
+  ber-submobject per-glyph (fill), `tex()` teks biasa, `tex_family()` /
+  `TextRenderer::render_family()` per-huruf — semua tanpa LaTeX engine eksternal
+- **`to_vmobject_family()`**: layout -> satu VMobject per elemen (glyph/rule/
+  paren/radical) urutan baca — fondasi animasi per-glyph
+- **`partial_family()`**: Create/Write atas SELURUH family (kurva DFS
+  di-bagikan balik per node + style ikut sumber) — formula tergambar
+  berurutan seperti Write Manim sungguhan
+- **Animation family-aware**: Create pakai partial_family; FadeIn/FadeOut
+  recurse ke children; Transform children pairwise (jumlah sama) atau
+  fade-in dari target
+- **Fix timeline**: `build_frame_mobjects` pakai timeline absolut dengan
+  p clamped per animasi — animasi yang belum mulai tampil di state
+  awalnya (FadeIn invisible, Create kosong), yang lewat terkunci di final
+- **Fix frac draw order**: bar pecahan digambar sebelum num/den
+- **Fix center_offset**: hapus double-scaling font_size (width layout sudah
+  unit scene); MathTex centering via bbox family
+- **pointwise helper**: `bezier::pointwise(a, b, alpha)` — padanan
+  `interpolate(v1, v2, alpha)` Manim; `VMobject::interpolate_points`
+  mendelegasikan ke sini
+- **wiggle & there_and_back_with_pause**: rate functions padanan Manim
+  (`wiggle(t) = there_and_back(t) * sin(wiggles*pi*t)`)
+- CLI: `remanim formula` — demo Write(MathTex integral Gaussian) + FadeIn label,
+  3 frame PNG terverifikasi visual
+- 79 unit test hijau (`cargo test`)
+
 ## TODO
 - [x] Setup workspace Cargo multi-crate
 - [x] Skeleton remanim-core (Point3D, Mobject, VMobject, bezier, rate functions)
@@ -87,6 +121,9 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - [x] Math text render nyata (LaTeX/KaTeX/MathML -> glyph paths)
 - [x] Math lanjutan: italic letters + \binom (matrix/mtable menyusul)
 - [x] Text mobject (multi-baris, font TTF/builtin)
+- [x] Submobjects + VGroup + positioning (move_to/next_to/to_edge/align_to)
+- [x] MathTex/Tex mobject + Write per-glyph animation
+- [x] pointwise interpolation + wiggle/there_and_back_with_pause rate functions
 - [ ] Mode interaktif ala ManimGL (winit + wgpu)
 - [ ] Binding NPM (napi-rs)
 - [ ] Binding JSR (wasm-bindgen)
