@@ -137,6 +137,22 @@ mod tests {
     }
 
     #[test]
+    fn pointwise_lerp_endpoints() {
+        let a = [Point3D::ZERO, Point3D::new(2.0, 0.0, 0.0)];
+        let b = [Point3D::new(4.0, 4.0, 0.0), Point3D::new(2.0, 4.0, 0.0)];
+        let at0 = pointwise(&a, &b, 0.0);
+        let at1 = pointwise(&a, &b, 1.0);
+        assert!(approx(at0[0], Point3D::ZERO) && approx(at0[1], Point3D::new(2.0, 0.0, 0.0)));
+        assert!(approx(at1[0], Point3D::new(4.0, 4.0, 0.0)));
+        // alpha di luar [0,1] di-clamp
+        let cl = pointwise(&a, &b, 2.5);
+        assert!(approx(cl[0], Point3D::new(4.0, 4.0, 0.0)));
+        // panjang beda -> ikut yang terpendek
+        let short = pointwise(&a, &[Point3D::ONE], 0.5);
+        assert_eq!(short.len(), 1);
+    }
+
+    #[test]
     fn subdivide_chain_equals_original() {
         let c = straight(Point3D::new(0.0, 0.0, 0.0), Point3D::new(1.0, 2.0, 0.0));
         let segs = subdivide(&c, 4);
@@ -148,6 +164,14 @@ mod tests {
         assert!(approx(segs[0].p0, c.p0));
         assert!(approx(segs[3].p3, c.p3));
     }
+}
+
+/// Interpolasi pointwise dua deretan titik (padanan
+/// `interpolate(v1, v2, alpha)` Manim): hasil[i] = a[i] + (b[i]-a[i])*alpha.
+/// Panjang hasil mengikuti yang lebih pendek (aman untuk buffer tak rata).
+pub fn pointwise(a: &[Point3D], b: &[Point3D], alpha: f32) -> Vec<Point3D> {
+    let n = a.len().min(b.len());
+    (0..n).map(|i| a[i].lerp(b[i], alpha.clamp(0.0, 1.0))).collect()
 }
 
 /// Konversi deretan titik flat (grup 4) menjadi daftar kurva.
