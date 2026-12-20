@@ -69,7 +69,7 @@ impl RasterRenderer {
 
     /// Render satu frame ke PNG buffer (RGBA8).
     pub fn render_frame(&self, vmobjects: &[VMobject]) -> Vec<u8> {
-        let mut pixmap = self.render_pixmap(vmobjects);
+        let pixmap = self.render_pixmap(vmobjects);
         pixmap.data().to_vec()
     }
 
@@ -157,6 +157,12 @@ impl RasterRenderer {
         pixmap
             .save_png(path)
             .map_err(|e| format!("gagal simpan {}: {:?}", path.display(), e))
+    }
+
+    /// Render satu frame langsung ke bytes PNG (untuk video writer).
+    pub fn render_png_bytes(&self, vmobjects: &[VMobject]) -> Vec<u8> {
+        let pixmap = self.render_pixmap(vmobjects);
+        pixmap.encode_png().unwrap_or_default()
     }
 }
 
