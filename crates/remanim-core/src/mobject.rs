@@ -165,7 +165,9 @@ impl VMobject {
     /// Ambil daftar kurva bezier dari data titik.
     pub fn curves(&self) -> Vec<CubicBezier> {
         self.points
-            .chunks_exact(Self::POINTS_PER_CURVE)
+            .as_chunks::<{ Self::POINTS_PER_CURVE }>()
+            .0
+            .iter()
             .map(|c| CubicBezier { p0: c[0], p1: c[1], p2: c[2], p3: c[3] })
             .collect()
     }
@@ -440,6 +442,26 @@ impl VMobject {
     pub fn interpolate_points(&self, other: &VMobject, t: f32) -> VMobject {
         let mut out = self.clone();
         out.points = crate::bezier::pointwise(&self.points, &other.points, t);
+        out
+    }
+
+    /// Padanan `interpolate` + `interpolate_color` Manim atas SELURUH
+    /// family: titik, warna, opacity, dan stroke width diinterpolasi;
+    /// children diproses pairwise secara rekursif (struktur family
+    /// harus sudah disamakan oleh [`crate::align::align_data`]).
+    pub fn interpolate(&self, other: &VMobject, t: f32) -> VMobject {
+        let mut out = self.interpolate_points(other, t);
+        out.stroke_color = self.stroke_color.lerp(other.stroke_color, t);
+        out.fill_color = self.fill_color.lerp(other.fill_color, t);
+        out.fill_opacity = self.fill_opacity + (other.fill_opacity - self.fill_opacity) * t;
+        out.stroke_opacity = self.stroke_opacity + (other.stroke_opacity - self.stroke_opacity) * t;
+        out.stroke_width = self.stroke_width + (other.stroke_width - self.stroke_width) * t;
+        let n = self.submobjects.len().min(other.submobjects.len());
+        for i in 0..n {
+            // tiap pasangan child di-align dulu (jumlah kurva bisa beda)
+            let (ca, cb) = crate::align::align_data(&self.submobjects[i], &other.submobjects[i]);
+            out.submobjects[i] = ca.interpolate(&cb, t);
+        }
         out
     }
 
