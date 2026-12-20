@@ -5,3 +5,5 @@
 //! - `gpu`   : real-time via wgpu (ala ManimGL) — menyusul
 
 pub mod raster;
+
+pub use raster::{FrameSize, RasterRenderer};

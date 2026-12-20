@@ -8,34 +8,44 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - `LICENSE` — lisensi project
 - `NOTES.md` — catatan pengembangan (file ini)
 - `Cargo.toml` — workspace Cargo (multi-crate)
-- `crates/remanim-core` — Mobject, VMobject, bezier, rate functions
+- `crates/remanim-core` — Mobject, VMobject, bezier, shapes, align, rate functions
 - `crates/remanim-math` — Math text pipeline: LaTeX, KaTeX, MathML
-- `crates/remanim-render` — renderer (tessellation + raster) dan video writer
+- `crates/remanim-render` — renderer raster (tiny-skia) dan video writer
 - `crates/remanim-scene` — Scene + Animation system
-- `crates/remanim-cli` — binary CLI `remanim`
+- `crates/remanim-cli` — binary CLI `remanim` + contoh
 
 ## Keputusan Desain
 - **Rust dulu**: core 100% Rust murni, binding JS (napi-rs / wasm-bindgen) menyusul setelah core stabil.
-- **Math text mendukung LaTeX, KaTeX, dan MathML** via crate `remanim-math` dengan trait `MathTextRenderer`:
-  - LaTeX  -> kompilasi via tectonic/lualatex ke SVG
-  - KaTeX  -> render via embedded KaTeX (JS/WASM) ke HTML/SVG
-  - MathML -> parse XML -> konversi ke glyph path
-- Gabungan CE + GL: API mobject & animation mengikuti ManimCE, renderer berbasis GPU ala ManimGL.
+- **Math text mendukung LaTeX, KaTeX, dan MathML** via crate `remanim-math` dengan trait `MathTextRenderer`.
+- Gabungan CE + GL: API mobject & animation mengikuti ManimCE, renderer GPU ala ManimGL menyusul.
+- **stroke_width dalam pixel layar** (konvensi ManimCE), tidak diskalakan dengan resolusi.
+- Koordinat scene: FRAME_WIDTH=14.2222, FRAME_HEIGHT=8.0 (konvensi Manim).
+
+## Progress Fase 2 (2026-12-20)
+- Bezier penuh: `CubicBezier` (point_at, tangent_at, partial De Casteljau, split_at, subdivide) + tests
+- Align data antar VMobject: subdivide merata + rotasi anchor closed shape (anti-pinwheel) + tests
+- Shapes: `line`, `polygon`, `square`, `rectangle`, `circle` (8 arc bezier handle tangensial), `arc` + tests
+- Rate functions: linear, smooth, ease_in_out, ease_out_cubic, there_and_back, rush_into, rush_from, squish, running_start + tests
+- Renderer PNG offline: tiny-skia, mapping scene->pixel manual (y flip), fill + stroke, background hitam
+- Animation system: `Create`, `Transform`, `FadeIn`, `FadeOut`, `Wait` + timeline `build_frame_mobjects`
+- Contoh: `cargo run -p remanim-cli --example render_shapes` -> 3 PNG (t=0, 0.5, 1)
+- 15 unit test hijau (`cargo test`)
 
 ## TODO
 - [x] Setup workspace Cargo multi-crate
 - [x] Skeleton remanim-core (Point3D, Mobject, VMobject, bezier, rate functions)
 - [x] Skeleton remanim-math (LaTeX / KaTeX / MathML)
-- [ ] Implementasi bezier penuh (subdivide, pointwise function)
-- [ ] Align data antar VMobject untuk Transform
-- [ ] Renderer PNG offline
-- [ ] Animation system (Create, Transform, FadeIn/Out)
-- [ ] Video writer (MP4 via ffmpeg)
-- [ ] Mode interaktif ala ManimGL
+- [x] Implementasi bezier penuh (subdivide, pointwise function)
+- [x] Align data antar VMobject untuk Transform
+- [x] Renderer PNG offline (tiny-skia)
+- [x] Animation system (Create, Transform, FadeIn/Out)
+- [ ] Video writer (MP4 via ffmpeg / rav1e)
+- [ ] Mode interaktif ala ManimGL (winit + wgpu)
+- [ ] Math text render nyata (LaTeX/KaTeX/MathML -> glyph paths)
 - [ ] Binding NPM (napi-rs)
 - [ ] Binding JSR (wasm-bindgen)
 
 ## Catatan Pengembangan
 - Branch utama: `main`
 - Branch pengembangan aktif: `dev/rust-core`
-- Update terakhir: 2026-12-19
+- Update terakhir: 2026-12-20

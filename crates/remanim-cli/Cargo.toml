@@ -12,3 +12,5 @@ path = "src/main.rs"
 
 [dependencies]
 remanim-core = { path = "../remanim-core" }
+remanim-render = { path = "../remanim-render" }
+remanim-scene = { path = "../remanim-scene" }
