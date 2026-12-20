@@ -8,6 +8,9 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - `LICENSE` — lisensi project
 - `NOTES.md` — catatan pengembangan (file ini)
 - `Cargo.toml` — workspace Cargo (multi-crate)
+- `NOTICE.md` — notice legal project (AGPL-3.0, basis port, kontak)
+- `ATTRIBUTIONS.md` — kredit proyek hulu & ekosistem Rust
+- `THIRD-PARTY-NOTICE.md` — notice lisensi pihak ketiga + teks lisensi
 - `crates/remanim-core` — Mobject, VMobject, bezier, shapes, align, rate functions
 - `crates/remanim-math` — Math text pipeline: LaTeX, KaTeX, MathML + Text
 - `crates/remanim-render` — renderer raster (tiny-skia) dan video writer
@@ -109,6 +112,13 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
   3 frame PNG terverifikasi visual
 - 79 unit test hijau (`cargo test`)
 
+## Compliance (2026-12-20)
+- Tambah `NOTICE.md`, `ATTRIBUTIONS.md`, `THIRD-PARTY-NOTICE.md` — notice legal & atribusi
+- Basis port diakui: ManimCE & ManimGL (MIT, notice direproduksi verbatim di THIRD-PARTY-NOTICE.md)
+- Crate Rust: glam (MIT OR Apache-2.0), thiserror (MIT OR Apache-2.0), tiny-skia (BSD-3-Clause), owned_ttf_parser (Apache-2.0)
+- Runtime (tidak di-bundle): FFmpeg sebagai subprocess, font sistem (DejaVu Sans dkk.) dimuat saat runtime
+- Fix metadata: `license = "MIT"` -> `"AGPL-3.0-only"` di Cargo.toml workspace (selaras file LICENSE AGPL-3.0)
+
 ## TODO
 - [x] Setup workspace Cargo multi-crate
 - [x] Skeleton remanim-core (Point3D, Mobject, VMobject, bezier, rate functions)
@@ -124,6 +134,7 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - [x] Submobjects + VGroup + positioning (move_to/next_to/to_edge/align_to)
 - [x] MathTex/Tex mobject + Write per-glyph animation
 - [x] pointwise interpolation + wiggle/there_and_back_with_pause rate functions
+- [x] NOTICE / ATTRIBUTIONS / THIRD-PARTY-NOTICE + selaraskan license metadata Cargo
 - [ ] Mode interaktif ala ManimGL (winit + wgpu)
 - [ ] Binding NPM (napi-rs)
 - [ ] Binding JSR (wasm-bindgen)
