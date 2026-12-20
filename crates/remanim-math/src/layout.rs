@@ -107,9 +107,11 @@ fn lay(
             let den_y = bar_y - th / 2.0 - den_l.ascent - 0.10 * size;
             let w = num_l.width.max(den_l.width);
             let total_w = w + 0.16 * size;
+            // bar dulu (identitas pecahan), baru num & den — supaya
+            // animasi Write menggambar bar sebelum isi pecahan
+            out.push(LayoutElem::Rule { x, y: bar_y, w, h: th });
             append_layout(out, &num_l, x + (w - num_l.width) / 2.0 + 0.08 * size, num_y);
             append_layout(out, &den_l, x + (w - den_l.width) / 2.0 + 0.08 * size, den_y);
-            out.push(LayoutElem::Rule { x, y: bar_y, w, h: th });
             let ascent = num_y - y + num_l.ascent;
             let descent = (y - den_y) + den_l.descent;
             (total_w, ascent, descent)
