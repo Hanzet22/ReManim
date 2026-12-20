@@ -49,10 +49,14 @@ pub const DEFAULT_FONT_SIZE: f32 = 0.6;
 /// Asumsi skala pixel untuk stroke radical (HD 1080p: 135 px/unit).
 const RADIAL_SCALE_PX: f32 = 135.0;
 
+/// Sudut italic math (derajat) -> shear horizontal = tan(angle).
+/// Padangan visual math italic ~ 12-14 derajat.
+const ITALIC_SHEAR_DEG: f32 = 13.0;
+
 impl RenderedMath {
     /// Ubah layout menjadi VMobject. Mengembalikan 1-2 VMobject:
     /// - fill (glyph outline + fraction bar), dan
-    /// - stroke (radical sqrt, polyline) — hanya kalau ada.
+    /// - stroke (radical sqrt, paren, polyline) — hanya kalau ada.
     pub fn to_vmobjects(&self, color: Rgba) -> Vec<VMobject> {
         let fs = self.font_size;
         let mut fill_curves: Vec<CubicBezier> = Vec::new();
@@ -60,9 +64,14 @@ impl RenderedMath {
 
         for elem in &self.layout.elems {
             match elem {
-                LayoutElem::Glyph { ch, x, y, size } => {
+                LayoutElem::Glyph { ch, x, y, size, italic } => {
+                    let shear = if *italic {
+                        ITALIC_SHEAR_DEG.to_radians().tan()
+                    } else {
+                        0.0
+                    };
                     for c in self.font.curves(*ch) {
-                        fill_curves.push(map_curve(c, *size, *x, *y));
+                        fill_curves.push(map_curve(c, *size, *x, *y, shear));
                     }
                 }
                 LayoutElem::Rule { x, y, w, h } => {
@@ -74,6 +83,9 @@ impl RenderedMath {
                         let b = Point3D::new(pair[1].0, pair[1].1, 0.0);
                         stroke_curves.push(straight_curve(a, b));
                     }
+                }
+                LayoutElem::Paren { x, y, h, left } => {
+                    stroke_curves.push(paren_curve(*x, *y, *h, *left));
                 }
             }
         }
@@ -108,10 +120,27 @@ impl RenderedMath {
     }
 }
 
-fn map_curve(c: CubicBezier, glyph_size: f32, dx: f32, dy: f32) -> CubicBezier {
+fn map_curve(c: CubicBezier, glyph_size: f32, dx: f32, dy: f32, shear: f32) -> CubicBezier {
     let s = glyph_size;
-    let t = |p: Point3D| Point3D::new(p.x * s + dx, p.y * s + dy, 0.0);
+    // shear di ruang glyph (baseline y=0): x' = x + shear * y
+    let t = |p: Point3D| {
+        let x = p.x + shear * p.y;
+        Point3D::new(x * s + dx, p.y * s + dy, 0.0)
+    };
     CubicBezier { p0: t(c.p0), p1: t(c.p1), p2: t(c.p2), p3: t(c.p3) }
+}
+
+/// Kurung tinggi parameteris sebagai kurva cubic tunggal (stroke).
+/// Bulge proporsional dengan tinggi, arah tergantung `left`.
+fn paren_curve(x: f32, y: f32, h: f32, left: bool) -> CubicBezier {
+    let bulge = 0.22 * h;
+    let sgn = if left { -1.0 } else { 1.0 };
+    CubicBezier {
+        p0: Point3D::new(x, y + h, 0.0),
+        p1: Point3D::new(x + sgn * bulge, y + h * 0.75, 0.0),
+        p2: Point3D::new(x + sgn * bulge, y + h * 0.25, 0.0),
+        p3: Point3D::new(x, y, 0.0),
+    }
 }
 
 /// Kotak tertutup (untuk Rule): 4 kurva garis lurus — pakai pattern
@@ -279,5 +308,59 @@ mod tests {
             .expect("parse gagal");
         assert!(m.layout.glyph_count() > 10);
         assert!(m.layout.width > 5.0, "formula harus lebar");
+    }
+
+    #[test]
+    fn binom_full_pipeline() {
+        let r = renderer();
+        let m = r
+            .render(&MathSource::Latex(
+                r"\binom{n}{k} = \frac{n!}{k!(n-k)!}".to_string(),
+            ))
+            .expect("parse gagal");
+        let parens = m
+            .layout
+            .elems
+            .iter()
+            .filter(|e| matches!(e, LayoutElem::Paren { .. }))
+            .count();
+        assert_eq!(parens, 2);
+        let vms = m.to_vmobjects(Rgba::WHITE);
+        assert!(!vms.is_empty());
+    }
+
+    #[test]
+    fn italic_shear_applied() {
+        let r = renderer();
+        let m = r
+            .render(&MathSource::Latex("x".to_string()))
+            .expect("parse gagal");
+        let vms = m.to_vmobjects(Rgba::WHITE);
+        // glyph 'x' italic: titik atas harus lebih ke kanan daripada
+        // titik bawah dengan x dasar sama (shear positif)
+        let mut max_dx = 0.0f32;
+        for v in &vms {
+            let pts = v.points();
+            if pts.len() < 2 {
+                continue;
+            }
+            let y_min = pts.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            let y_max = pts.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+            // bandingkan rata-rata x pada 20% atas vs 20% bawah
+            let (mut sx_top, mut n_top, mut sx_bot, mut n_bot) = (0.0, 0, 0.0, 0);
+            for p in pts {
+                if p.y > y_max - 0.2 * (y_max - y_min) {
+                    sx_top += p.x;
+                    n_top += 1;
+                } else if p.y < y_min + 0.2 * (y_max - y_min) {
+                    sx_bot += p.x;
+                    n_bot += 1;
+                }
+            }
+            if n_top > 0 && n_bot > 0 {
+                max_dx = max_dx.max(sx_top / n_top as f32 - sx_bot / n_bot as f32);
+            }
+        }
+        assert!(max_dx > 0.0, "glyph italic harus miring ke kanan (dx={max_dx})");
     }
 }
