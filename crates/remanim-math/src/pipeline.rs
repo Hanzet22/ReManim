@@ -1,51 +1,283 @@
-//! Pipeline normalisasi: semua format -> GlyphRun -> VMobject.
+//! Pipeline utama: semua format -> MathNode -> Layout -> VMobject.
+//!
+//! Alur:
+//! 1. Parse: `LaTeX`/`KaTeX` -> [`latex::parse`], `MathML` -> [`mathml::parse`].
+//!    (KaTeX lewat parser LaTeX karena sintaksnya adalah subset LaTeX.)
+//! 2. Layout: [`layout::layout`] menghitung posisi glyph/rule/polyline
+//!    pakai metrik [`GlyphFont`].
+//! 3. [`RenderedMath::to_vmobjects`] mengubah layout menjadi VMobject
+//!    siap dirender (glyph & rule jadi path fill, radical jadi stroke).
 
-use remanim_core::mobject::VMobject;
+use std::sync::Arc;
+
+use remanim_core::bezier::CubicBezier;
+use remanim_core::mobject::{Rgba, VMobject};
+use remanim_core::point::Point3D;
+
+use crate::error::MathError;
+use crate::glyphfont::{GlyphFont, MathFont};
+use crate::layout::{Layout, LayoutElem};
+use crate::node::MathNode;
 
 /// Sumber notasi matematis yang didukung.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MathSource {
     /// Kode LaTeX, misal `r"\int_0^\infty e^{-x^2} dx"`.
     Latex(String),
-    /// String KaTeX (subset LaTeX yang didukung KaTeX).
+    /// String KaTeX (subset LaTeX — parse pakai jalur LaTeX).
     Katex(String),
     /// Markup MathML (XML).
     MathML(String),
 }
 
-/// Hasil render: kumpulan glyph siap dirender sebagai kurva bezier.
-#[derive(Debug, Clone, Default)]
-pub struct GlyphRun {
-    /// Offset baseline dalam koordinat scene.
-    pub baseline_offset: (f32, f32),
-    /// Ukuran total (width, height) dalam unit scene.
-    pub size: (f32, f32),
-    /// Path glyph (posisi & outline) — nanti diubah jadi VMobject.
-    pub glyph_count: usize,
+/// Hasil render: node tree + layout siap dijadikan VMobject.
+#[derive(Clone)]
+pub struct RenderedMath {
+    /// Tree hasil parse.
+    pub node: MathNode,
+    /// Posisi glyph & rules (satuan em).
+    pub layout: Layout,
+    /// Ukuran em dalam unit scene.
+    pub font_size: f32,
+    /// Font yang dipakai (untuk konversi glyph -> curves).
+    font: Arc<dyn GlyphFont>,
 }
 
-impl GlyphRun {
-    /// Konversi ke VMobject (saat ini placeholder; implementasi penuh
-    /// membutuhkan outline font/glyph paths).
-    pub fn to_vmobject(&self) -> VMobject {
-        VMobject::new()
+/// Ukuran em default dalam unit scene (~ 'X' tinggi 0.42 unit).
+pub const DEFAULT_FONT_SIZE: f32 = 0.6;
+
+/// Asumsi skala pixel untuk stroke radical (HD 1080p: 135 px/unit).
+const RADIAL_SCALE_PX: f32 = 135.0;
+
+impl RenderedMath {
+    /// Ubah layout menjadi VMobject. Mengembalikan 1-2 VMobject:
+    /// - fill (glyph outline + fraction bar), dan
+    /// - stroke (radical sqrt, polyline) — hanya kalau ada.
+    pub fn to_vmobjects(&self, color: Rgba) -> Vec<VMobject> {
+        let fs = self.font_size;
+        let mut fill_curves: Vec<CubicBezier> = Vec::new();
+        let mut stroke_curves: Vec<CubicBezier> = Vec::new();
+
+        for elem in &self.layout.elems {
+            match elem {
+                LayoutElem::Glyph { ch, x, y, size } => {
+                    for c in self.font.curves(*ch) {
+                        fill_curves.push(map_curve(c, *size, *x, *y));
+                    }
+                }
+                LayoutElem::Rule { x, y, w, h } => {
+                    fill_curves.extend(rect_curves(*x, *y, *w, *h));
+                }
+                LayoutElem::Polyline { pts, thickness: _ } => {
+                    for pair in pts.windows(2) {
+                        let a = Point3D::new(pair[0].0, pair[0].1, 0.0);
+                        let b = Point3D::new(pair[1].0, pair[1].1, 0.0);
+                        stroke_curves.push(straight_curve(a, b));
+                    }
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        if !fill_curves.is_empty() {
+            let mut v = VMobject::new();
+            v.set_from_curves(fill_curves);
+            v.fill_color = color;
+            v.fill_opacity = 1.0;
+            v.stroke_width = 0.0;
+            out.push(v);
+        }
+        if !stroke_curves.is_empty() {
+            let mut v = VMobject::new();
+            v.set_from_curves(stroke_curves);
+            v.stroke_color = color;
+            v.stroke_width =
+                (0.05 * fs * RADIAL_SCALE_PX).clamp(1.5, 8.0);
+            v.fill_opacity = 0.0;
+            out.push(v);
+        }
+        out
+    }
+
+    /// Offset supaya konten ter-center di origin (dx, dy) — dipakai
+    /// sebelum shift VMobject.
+    pub fn center_offset(&self) -> (f32, f32) {
+        let fs = self.font_size;
+        let mid = (self.layout.ascent - self.layout.descent) / 2.0;
+        (-self.layout.width / 2.0 * fs, -mid * fs)
     }
 }
 
-/// Trait renderer math text. Implementasi menyusul per-format:
-/// - `LatexRenderer`   (tectonic / external TeX engine -> SVG -> paths)
-/// - `KatexRenderer`   (embedded KaTeX via WASM -> HTML/SVG -> paths)
-/// - `MathMlRenderer`  (XML parse -> layout -> glyph paths)
-pub trait MathTextRenderer {
-    fn render(&self, source: &MathSource) -> Result<GlyphRun, crate::error::MathError>;
+fn map_curve(c: CubicBezier, glyph_size: f32, dx: f32, dy: f32) -> CubicBezier {
+    let s = glyph_size;
+    let t = |p: Point3D| Point3D::new(p.x * s + dx, p.y * s + dy, 0.0);
+    CubicBezier { p0: t(c.p0), p1: t(c.p1), p2: t(c.p2), p3: t(c.p3) }
 }
 
-/// Renderer stub — selalu mengembalikan GlyphRun kosong.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct StubRenderer;
+/// Kotak tertutup (untuk Rule): 4 kurva garis lurus — pakai pattern
+/// penutup EvenOdd fill biar bar pecahan terlihat solid.
+fn rect_curves(x: f32, y: f32, w: f32, h: f32) -> Vec<CubicBezier> {
+    let a = Point3D::new(x, y, 0.0);
+    let b = Point3D::new(x + w, y, 0.0);
+    let c = Point3D::new(x + w, y + h, 0.0);
+    let d = Point3D::new(x, y + h, 0.0);
+    vec![
+        straight_curve(a, b),
+        straight_curve(b, c),
+        straight_curve(c, d),
+        straight_curve(d, a),
+    ]
+}
 
-impl MathTextRenderer for StubRenderer {
-    fn render(&self, _source: &MathSource) -> Result<GlyphRun, crate::error::MathError> {
-        Ok(GlyphRun::default())
+fn straight_curve(a: Point3D, b: Point3D) -> CubicBezier {
+    CubicBezier {
+        p0: a,
+        p1: a.lerp(b, 1.0 / 3.0),
+        p2: a.lerp(b, 2.0 / 3.0),
+        p3: b,
+    }
+}
+
+/// Trait renderer math text.
+pub trait MathTextRenderer {
+    fn render(&self, source: &MathSource) -> Result<RenderedMath, MathError>;
+}
+
+/// Renderer utama ReManim.
+#[derive(Clone)]
+pub struct ReMathRenderer {
+    font: Arc<dyn GlyphFont>,
+    font_size: f32,
+}
+
+impl ReMathRenderer {
+    /// Renderer dengan font sistem (TTF) + fallback builtin.
+    pub fn with_default_font() -> Self {
+        Self {
+            font: Arc::new(MathFont::with_default_font()),
+            font_size: DEFAULT_FONT_SIZE,
+        }
+    }
+
+    /// Renderer dengan font builtin geometris saja (deterministik).
+    pub fn builtin_only() -> Self {
+        Self {
+            font: Arc::new(MathFont::builtin_only()),
+            font_size: DEFAULT_FONT_SIZE,
+        }
+    }
+
+    pub fn new(font: Arc<dyn GlyphFont>) -> Self {
+        Self { font, font_size: DEFAULT_FONT_SIZE }
+    }
+
+    /// Atur ukuran em (unit scene).
+    pub fn with_font_size(mut self, size: f32) -> Self {
+        self.font_size = size;
+        self
+    }
+}
+
+impl MathTextRenderer for ReMathRenderer {
+    fn render(&self, source: &MathSource) -> Result<RenderedMath, MathError> {
+        let node = match source {
+            MathSource::Latex(src) => crate::latex::parse(src)
+                .map_err(MathError::LatexCompile)?,
+            MathSource::Katex(src) => crate::latex::parse(src)
+                .map_err(MathError::Katex)?,
+            MathSource::MathML(src) => crate::mathml::parse(src)?,
+        };
+        let layout = crate::layout::layout(&node, &*self.font, self.font_size);
+        Ok(RenderedMath {
+            node,
+            layout,
+            font_size: self.font_size,
+            font: Arc::clone(&self.font),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn renderer() -> ReMathRenderer {
+        ReMathRenderer::builtin_only()
+    }
+
+    #[test]
+    fn latex_to_vmobjects() {
+        let r = renderer();
+        let m = r
+            .render(&MathSource::Latex("1+2".to_string()))
+            .expect("parse gagal");
+        let vms = m.to_vmobjects(Rgba::WHITE);
+        assert!(!vms.is_empty());
+        let total_curves: usize = vms.iter().map(|v| v.num_curves()).sum();
+        assert!(total_curves >= 3, "3 glyph -> minimal 3 kurva, dapat {total_curves}");
+    }
+
+    #[test]
+    fn frac_full_pipeline() {
+        let r = renderer();
+        let m = r
+            .render(&MathSource::Latex(r"\frac{1}{2}".to_string()))
+            .expect("parse gagal");
+        let vms = m.to_vmobjects(Rgba::WHITE);
+        let total_points: usize = vms.iter().map(|v| v.points().len()).sum();
+        assert!(total_points > 0);
+        // glyph '1' dan '2' + bar
+        assert_eq!(m.layout.glyph_count(), 2);
+    }
+
+    #[test]
+    fn mathml_full_pipeline() {
+        let r = renderer();
+        let m = r
+            .render(&MathSource::MathML(
+                "<math><msup><mi>x</mi><mn>2</mn></msup></math>".to_string(),
+            ))
+            .expect("parse gagal");
+        assert_eq!(m.layout.glyph_count(), 2);
+        // sup di atas baseline
+        let max_y = m
+            .layout
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { y, .. } => Some(*y),
+                _ => None,
+            })
+            .fold(f32::MIN, f32::max);
+        assert!(max_y > 0.0);
+    }
+
+    #[test]
+    fn katex_uses_latex_path() {
+        let r = renderer();
+        let m = r
+            .render(&MathSource::Katex(r"\sqrt{2}".to_string()))
+            .expect("parse gagal");
+        assert_eq!(m.layout.glyph_count(), 1);
+    }
+
+    #[test]
+    fn error_propagates() {
+        let r = renderer();
+        let err = r.render(&MathSource::Latex("\\unknowncmd".to_string()));
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn quadratic_formula_layout() {
+        // formula klasik yang wajib jalan
+        let r = renderer();
+        let m = r
+            .render(&MathSource::Latex(
+                r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}".to_string(),
+            ))
+            .expect("parse gagal");
+        assert!(m.layout.glyph_count() > 10);
+        assert!(m.layout.width > 5.0, "formula harus lebar");
     }
 }
