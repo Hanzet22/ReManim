@@ -37,10 +37,14 @@ impl CubicBezier {
     /// Ambil sub-kurva pada rentang [a, b] (padanan
     /// `partial_bezier_points(points, a, b)`).
     pub fn partial(&self, a: f32, b: f32) -> CubicBezier {
-        // De Casteljau split dua kali.
-        let (a1, _, _) = self.split_at(a);
+        if a <= 0.0 && b >= 1.0 {
+            return *self;
+        }
+        // Split di a, ambil bagian KANAN; lalu split bagian kanan itu
+        // di (b-a)/(1-a), ambil bagian KIRI.
+        let (_, _, right) = self.split_at(a);
         let b_rel = if a < 1.0 { (b - a) / (1.0 - a) } else { 1.0 };
-        let (seg, _, _) = a1.split_at(b_rel);
+        let (seg, _, _) = right.split_at(b_rel);
         seg
     }
 
@@ -55,8 +59,63 @@ impl CubicBezier {
         (
             CubicBezier { p0: self.p0, p1: p01, p2: p012, p3: mid },
             *self,
-            CubicBezier { p0: mid, p1: p123, p2: p123, p3: self.p3 },
+            CubicBezier { p0: mid, p1: p123, p2: p23, p3: self.p3 },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::point::Point3D;
+
+    fn straight(a: Point3D, b: Point3D) -> CubicBezier {
+        CubicBezier {
+            p0: a,
+            p1: a.lerp(b, 1.0 / 3.0),
+            p2: a.lerp(b, 2.0 / 3.0),
+            p3: b,
+        }
+    }
+
+    fn approx(a: Point3D, b: Point3D) -> bool {
+        (a - b).length() < 1e-4
+    }
+
+    #[test]
+    fn point_at_endpoints() {
+        let c = straight(Point3D::ZERO, Point3D::new(2.0, 4.0, 0.0));
+        assert!(approx(c.point_at(0.0), Point3D::ZERO));
+        assert!(approx(c.point_at(1.0), Point3D::new(2.0, 4.0, 0.0)));
+    }
+
+    #[test]
+    fn partial_covers_full_when_0_1() {
+        let c = straight(Point3D::ZERO, Point3D::new(2.0, 4.0, 0.0));
+        let p = c.partial(0.0, 1.0);
+        assert!(approx(p.p0, c.p0) && approx(p.p3, c.p3));
+    }
+
+    #[test]
+    fn split_continuity() {
+        // split pada t: ujung kiri == ujung kanan == titik di t
+        let c = straight(Point3D::ZERO, Point3D::new(3.0, 0.0, 0.0));
+        let (l, _, r) = c.split_at(0.5);
+        assert!(approx(l.p3, r.p0));
+        assert!(approx(l.p3, c.point_at(0.5)));
+    }
+
+    #[test]
+    fn subdivide_chain_equals_original() {
+        let c = straight(Point3D::new(0.0, 0.0, 0.0), Point3D::new(1.0, 2.0, 0.0));
+        let segs = subdivide(&c, 4);
+        assert_eq!(segs.len(), 4);
+        // sambungan antar segmen kontinu
+        for w in segs.windows(2) {
+            assert!(approx(w[0].p3, w[1].p0));
+        }
+        assert!(approx(segs[0].p0, c.p0));
+        assert!(approx(segs[3].p3, c.p3));
     }
 }
 
