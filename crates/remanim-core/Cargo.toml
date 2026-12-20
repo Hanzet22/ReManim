@@ -8,4 +8,3 @@ description = "Core types for ReManim: points, mobjects, bezier utilities, rate 
 
 [dependencies]
 glam = { workspace = true }
-thiserror = { workspace = true }
