@@ -22,6 +22,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      # The package is linked to Hanzet22/ReManim in JSR.
+      # GitHub Actions uses OIDC; no JSR_TOKEN secret is needed.
       - name: JSR publish dry-run
         working-directory: packages/remanim-jsr
         run: npx --yes jsr@latest publish --dry-run

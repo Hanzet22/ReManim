@@ -8,6 +8,10 @@ on:
         description: 'Dry run only (does not publish)'
         type: boolean
         default: true
+      bootstrap_token:
+        description: 'Use NPM_TOKEN for the first publication only'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -41,5 +45,18 @@ jobs:
         working-directory: packages/remanim-npm
         env:
           DRY_RUN: ${{ inputs.dry_run }}
+          BOOTSTRAP_TOKEN: ${{ inputs.bootstrap_token }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ "$DRY_RUN" = "true" ]; then npm publish --dry-run --access public; else npm publish --access public; fi
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            npm publish --dry-run --access public
+          elif [ "$BOOTSTRAP_TOKEN" = "true" ]; then
+            if [ -z "${NPM_TOKEN:-}" ]; then
+              echo "::error::bootstrap_token=true requires the NPM_TOKEN GitHub Secret."
+              exit 1
+            fi
+            NODE_AUTH_TOKEN="$NPM_TOKEN" npm publish --access public --provenance
+          else
+            npm publish --access public --provenance
+          fi
