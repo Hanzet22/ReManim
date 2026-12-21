@@ -1,0 +1,92 @@
+name: Three-package morph verification
+
+on:
+  pull_request:
+    paths:
+      - 'Cargo.toml'
+      - 'crates/**'
+      - 'bindings/**'
+      - 'packages/**'
+      - '.github/workflows/morph-verification.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'crates/**'
+      - 'bindings/**'
+      - 'packages/**'
+      - '.github/workflows/morph-verification.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  rust-render:
+    name: Rust — render 3s rectangle → circle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Render and verify 91 frames
+        run: cargo test -p remanim-cli --test rectangle_to_circle -- --nocapture
+      - name: Upload rendered PNG sequence
+        uses: actions/upload-artifact@v6
+        with:
+          name: remanim-rectangle-to-circle-3s-frames
+          path: target/morph-rectangle-to-circle/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+  jsr-api:
+    name: JSR — verify 3s morph geometry primitives
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Run JSR tests
+        working-directory: packages/remanim-jsr
+        run: deno test
+
+  npm-native:
+    name: npm — verify native addon and easing timeline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build native Node addon
+        run: |
+          cargo build --release -p remanim-node
+          cp target/release/libremanim_node.so packages/remanim-npm/remanim.node
+      - name: Run native package smoke tests
+        working-directory: packages/remanim-npm
+        run: npm test
+      - name: Sample the 3-second easing timeline through the npm API
+        working-directory: packages/remanim-npm
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const r = require('./index.js');
+          const frames = 90;
+          for (let i = 0; i <= frames; i++) {
+            const t = (i / frames) * 3;
+            const alpha = r.smooth(t / 3);
+            assert.ok(Number.isFinite(alpha), `non-finite easing at t=${t}`);
+            assert.ok(alpha >= 0 && alpha <= 1, `out-of-range easing at t=${t}`);
+          }
+          assert.equal(r.smooth(0), 0);
+          assert.equal(r.smooth(0.5), 0.5);
+          assert.equal(r.smooth(1), 1);
+          console.log('npm native easing timeline: 91 samples across 3.000 seconds passed');
+          NODE
