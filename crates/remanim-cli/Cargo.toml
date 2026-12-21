@@ -4,14 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "CLI for ReManim"
+readme.workspace = true
+description = "Command-line interface for ReManim"
 
 [[bin]]
 name = "remanim"
 path = "src/main.rs"
 
 [dependencies]
-remanim-core = { path = "../remanim-core" }
-remanim-math = { path = "../remanim-math" }
-remanim-render = { path = "../remanim-render" }
-remanim-scene = { path = "../remanim-scene" }
+remanim-core = { version = "1.0.0", path = "../remanim-core" }
+remanim-math = { version = "1.0.0", path = "../remanim-math" }
+remanim-render = { version = "1.0.0", path = "../remanim-render" }
+remanim-scene = { version = "1.0.0", path = "../remanim-scene" }

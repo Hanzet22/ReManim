@@ -4,8 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Renderer for ReManim (raster + GPU) and video writer"
-
+readme.workspace = true
+description = "Raster and video rendering backends for ReManim"
 [dependencies]
-remanim-core = { path = "../remanim-core" }
+remanim-core = { version = "1.0.0", path = "../remanim-core" }
 tiny-skia = "0.11"

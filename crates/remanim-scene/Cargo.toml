@@ -4,8 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Scene and animation system for ReManim"
-
+readme.workspace = true
+description = "Scene graph and animation timeline for ReManim"
 [dependencies]
-remanim-core = { path = "../remanim-core" }
-remanim-math = { path = "../remanim-math" }
+remanim-core = { version = "1.0.0", path = "../remanim-core" }
+remanim-math = { version = "1.0.0", path = "../remanim-math" }

@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Math text pipeline for ReManim: LaTeX, KaTeX, and MathML"
-
+readme.workspace = true
+description = "LaTeX-subset, MathML, and text layout for ReManim"
 [dependencies]
-remanim-core = { path = "../remanim-core" }
+remanim-core = { version = "1.0.0", path = "../remanim-core" }
 thiserror = { workspace = true }
 owned_ttf_parser = { version = "0.25", default-features = false, features = ["std"] }

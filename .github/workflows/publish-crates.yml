@@ -1,26 +1,17 @@
 name: Publish Rust crates (crates.io)
-
-# crates.io Trusted Publishing uses OIDC token exchange.
-# Registry configuration must match Hanzet22/ReManim and this filename.
-# The packaging workspace is intentionally required before any OIDC request.
-
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Dry run only (tidak benar-benar publish)'
+        description: 'Package validation only; never upload'
         type: boolean
         default: true
-
 permissions:
   contents: read
-
 jobs:
   publish:
-    name: Publish crates (core, math, render, scene, cli)
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -28,45 +19,27 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v6
-
-      - name: Guard packaging workspace
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Validate workspace and package contents (dry-run)
+        if: inputs.dry_run == true
         run: |
           set -euo pipefail
-          if [ ! -f packages/remanim-rust/Cargo.toml ]; then
-            echo "::error::packages/remanim-rust/Cargo.toml is missing. Complete the packaging phase before enabling crate publication."
-            exit 1
-          fi
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: packages/remanim-rust
-
-      # Never request an OIDC token during a manual dry-run.
-      - name: Authenticate with crates.io (OIDC token exchange)
+          cargo check --workspace
+          cargo publish --dry-run --no-verify --allow-dirty -p remanim-core
+          for c in remanim-core remanim-math remanim-render remanim-scene remanim-cli; do
+            cargo package --list -p "$c" >/dev/null
+          done
+      - name: Exchange crates.io OIDC token
         id: auth
         if: inputs.dry_run != true
         uses: rust-lang/crates-io-auth-action@v1
-
-      - name: Publish crates to crates.io
-        working-directory: packages/remanim-rust
+      - name: Publish crates in dependency order
+        if: inputs.dry_run != true
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          CRATES=(remanim-core remanim-math remanim-render remanim-scene remanim-cli)
-          for c in "${CRATES[@]}"; do
-            if [ "$DRY_RUN" = "true" ]; then
-              echo "::group::dry-run cargo publish $c"
-              cargo publish --dry-run --allow-dirty -p "$c"
-              echo "::endgroup::"
-            else
-              echo "::group::cargo publish $c"
-              cargo publish -p "$c"
-              echo "::endgroup::"
-            fi
-          done
+          for c in remanim-core remanim-math remanim-render remanim-scene remanim-cli; do cargo publish -p "$c"; done

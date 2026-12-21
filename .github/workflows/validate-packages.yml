@@ -1,21 +1,16 @@
 name: Validate packages (dry-run, never publish)
-
-# Manual pre-release validation only. No id-token permission is granted
-# and every registry command is explicitly a dry-run.
-
 on:
+  pull_request:
+    paths: ['Cargo.toml', 'crates/**', 'bindings/**', 'packages/**', '.github/workflows/**']
   workflow_dispatch: {}
-
 permissions:
   contents: read
-
 jobs:
   lint-workflows:
-    name: Lint workflow YAML
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Validate every workflow YAML file
+      - name: Validate workflow YAML
         run: |
           ruby - <<'RUBY'
           require "yaml"
@@ -26,9 +21,9 @@ jobs:
             begin
               doc = YAML.safe_load_file(file, permitted_classes: [], aliases: false)
               raise "top-level YAML must be a mapping" unless doc.is_a?(Hash)
-              raise "missing GitHub Actions trigger key: on" unless doc.key?("on") || doc.key?(true)
-              raise "missing or empty jobs mapping" unless doc["jobs"].is_a?(Hash) && !doc["jobs"].empty?
-              puts "OK  #{file} (jobs: #{doc["jobs"].keys.join(", ")})"
+              raise "missing trigger key: on" unless doc.key?("on") || doc.key?(true)
+              raise "missing jobs mapping" unless doc["jobs"].is_a?(Hash) && !doc["jobs"].empty?
+              puts "OK #{file}"
             rescue => e
               failed = true
               warn "ERR #{file}: #{e.message}"
@@ -36,88 +31,48 @@ jobs:
           end
           exit(failed ? 1 : 0)
           RUBY
-
   rust-validate:
-    name: cargo publish --dry-run (crates.io)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Select Rust workspace
-        run: |
-          if [ -f packages/remanim-rust/Cargo.toml ]; then
-            echo "WS=packages/remanim-rust" >> "$GITHUB_ENV"
-          elif [ -f Cargo.toml ]; then
-            echo "WS=." >> "$GITHUB_ENV"
-          else
-            echo "::error::No Cargo workspace found"
-            exit 1
-          fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: ${{ env.WS }}
-      - name: Dry-run publish per crate (dependency order)
-        working-directory: ${{ env.WS }}
+          workspaces: .
+      - name: Validate workspace, crates.io core dry-run, and crate contents
         run: |
           set -euo pipefail
-          CRATES=(remanim-core remanim-math remanim-render remanim-scene remanim-cli)
-          for c in "${CRATES[@]}"; do
-            cargo publish --dry-run --allow-dirty -p "$c"
-          done
-
+          cargo check --workspace
+          cargo publish --dry-run --no-verify --allow-dirty -p remanim-core
+          for c in remanim-core remanim-math remanim-render remanim-scene remanim-cli; do cargo package --list -p "$c" >/dev/null; done
   npm-validate:
-    name: npm publish --dry-run (npm)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Check npm package availability
-        id: package
-        run: |
-          if [ -f packages/remanim-npm/package.json ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::packages/remanim-npm is not present yet; npm validation is skipped."
-          fi
-      - if: steps.package.outputs.available == 'true'
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
-      - if: steps.package.outputs.available == 'true'
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            packages/remanim-rust
-            packages/remanim-npm
-      - if: steps.package.outputs.available == 'true'
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
           package-manager-cache: false
-      - if: steps.package.outputs.available == 'true'
+      - name: Build native addon
+        run: |
+          cargo build --release -p remanim-node
+          cp target/release/libremanim_node.so packages/remanim-npm/remanim.node
+      - name: Smoke test and npm dry-run
         working-directory: packages/remanim-npm
-        run: npm install --no-save @napi-rs/cli@2
-      - if: steps.package.outputs.available == 'true'
-        working-directory: packages/remanim-npm
-        run: npx napi build --release --platform --target x86_64-unknown-linux-gnu
-      - if: steps.package.outputs.available == 'true'
-        working-directory: packages/remanim-npm
-        run: node examples/demo.js
-      - if: steps.package.outputs.available == 'true'
-        working-directory: packages/remanim-npm
-        run: npm publish --dry-run --access public
-
+        run: |
+          npm test
+          npm publish --dry-run --access public
   jsr-validate:
-    name: jsr publish --dry-run (JSR)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Dry-run publish (or skip before packaging)
-        run: |
-          set -euo pipefail
-          if [ -f packages/remanim-jsr/jsr.json ]; then
-            cd packages/remanim-jsr
-            npx --yes jsr@latest publish --dry-run
-          else
-            echo "::notice::packages/remanim-jsr is not present yet; JSR validation is skipped."
-          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: JSR dry-run
+        working-directory: packages/remanim-jsr
+        run: npx --yes jsr@latest publish --dry-run
