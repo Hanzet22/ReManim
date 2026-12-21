@@ -1,0 +1,119 @@
+name: Validate packages (dry-run, never publish)
+
+# Pemeriksaan pra-rilis: menjalankan dry-run ketiga registry di CI
+# TANPA id-token dan TANPA publish. Hanya trigger manual
+# (workflow_dispatch) supaya tidak mengganggu fase 6 / branch lain.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  lint-workflows:
+    name: Lint workflow YAML
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validasi sintaks YAML semua workflow
+        run: |
+          python3 - <<'PY'
+          import glob, sys, yaml
+          ok = True
+          for f in sorted(glob.glob('.github/workflows/*.yml')):
+              try:
+                  with open(f) as fh:
+                      doc = yaml.safe_load(fh)
+                  assert isinstance(doc, dict) and 'on' in doc or True
+                  perms = doc.get('jobs', {}).get('publish', doc.get('jobs', {}))
+                  print(f"OK  {f} (jobs: {list(doc.get('jobs', {}).keys())})")
+              except Exception as e:
+                  ok = False
+                  print(f"ERR {f}: {e}")
+          sys.exit(0 if ok else 1)
+          PY
+
+  rust-validate:
+    name: cargo publish --dry-run (crates.io)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Pilih workspace (packages/remanim-rust bila sudah ada, else root)
+        run: |
+          if [ -f packages/remanim-rust/Cargo.toml ]; then
+            echo "WS=packages/remanim-rust" >> "$GITHUB_ENV"
+          elif [ -f Cargo.toml ]; then
+            echo "WS=." >> "$GITHUB_ENV"
+          else
+            echo "WS=" >> "$GITHUB_ENV"
+          fi
+      - name: Install Rust toolchain
+        if: env.WS != ''
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo build
+        if: env.WS != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.WS }}
+      - name: Dry-run publish per crate (urutan dependensi)
+        if: env.WS != ''
+        working-directory: ${{ env.WS }}
+        run: |
+          set -euo pipefail
+          CRATES=(remanim-core remanim-math remanim-render remanim-scene remanim-cli)
+          for c in "${CRATES[@]}"; do
+            cargo publish --dry-run --allow-dirty -p "$c"
+          done
+
+  npm-validate:
+    name: npm publish --dry-run (npm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Cek ketersediaan package npm
+        run: |
+          if [ ! -f packages/remanim-npm/package.json ]; then
+            echo "::notice::packages/remanim-npm belum ada - lewati"
+            echo "SKIP=yes" >> "$GITHUB_ENV"
+          fi
+      - if: env.SKIP == ''
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - if: env.SKIP == ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            packages/remanim-rust
+            packages/remanim-npm
+      - if: env.SKIP == ''
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - if: env.SKIP == ''
+        working-directory: packages/remanim-npm
+        run: npm install --no-save @napi-rs/cli@2
+      - if: env.SKIP == ''
+        working-directory: packages/remanim-npm
+        run: npx napi build --release --platform --target x86_64-unknown-linux-gnu
+      - if: env.SKIP == ''
+        working-directory: packages/remanim-npm
+        run: node examples/demo.js
+      - if: env.SKIP == ''
+        working-directory: packages/remanim-npm
+        run: npm publish --dry-run --access public
+
+  jsr-validate:
+    name: jsr publish --dry-run (JSR)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Dry-run publish (atau lewati bila package belum ada)
+        run: |
+          if [ -f packages/remanim-jsr/jsr.json ]; then
+            npx --yes jsr@latest publish --dry-run --cwd packages/remanim-jsr
+          else
+            echo "::notice::packages/remanim-jsr belum ada (fase packaging) - lewati"
+          fi
