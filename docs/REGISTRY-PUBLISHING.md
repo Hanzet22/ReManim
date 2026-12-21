@@ -16,7 +16,7 @@ The publishing workflows use the GitHub Actions environment named `release`. Con
 
 crates.io Trusted Publishing only works after a crate has been published once. The first publication therefore uses a crates.io API token.
 
-1. Create a crates.io API token that can create/publish the five new crate names.
+1. Create a crates.io API token authorized to publish new crates.
 2. Add it to GitHub Actions secrets as `CARGO_REGISTRY_TOKEN`. Never commit or paste the token into source files or chat.
 3. Run **Publish Rust crates (crates.io)** with `dry_run=false` and `bootstrap_token=true`.
 4. After all five crates exist, configure Trusted Publishing separately on each crate:
@@ -24,7 +24,7 @@ crates.io Trusted Publishing only works after a crate has been published once. T
    - Repository: `ReManim`
    - Workflow filename: `publish-crates.yml`
    - Environment: `release`
-5. Run a non-bootstrap OIDC dry-run/verification as appropriate, then remove `CARGO_REGISTRY_TOKEN` from GitHub Secrets.
+5. For subsequent versions, leave `bootstrap_token=false`; the workflow exchanges GitHub OIDC credentials for a short-lived crates.io token. Remove `CARGO_REGISTRY_TOKEN` after the Trusted Publisher configuration is complete and the next OIDC release is ready to be used.
 
 ## First publication: npm
 
@@ -39,7 +39,8 @@ npm requires the package to exist before its Trusted Publisher can be configured
    - Workflow filename: `publish-npm.yml`
    - Environment: `release`
    - Allow direct `npm publish`
-4. Confirm a successful OIDC publish, then remove `NPM_TOKEN` from GitHub Secrets.
+
+A new npm Trusted Publisher configuration must complete its first successful OIDC publish within 2 days. Therefore, create the npm Trusted Publisher connection when the next package version is ready to publish, not long before it. The initial `1.0.0` bootstrap cannot be republished as an OIDC test. Keep the bootstrap secret until a later version has successfully published through OIDC, then remove `NPM_TOKEN`.
 
 For subsequent releases, leave `bootstrap_token=false`; tag-triggered runs use OIDC.
 
@@ -54,4 +55,4 @@ Use **Publish JSR package (@hanzet22/remanim)** with `dry_run=true` to validate.
 - A manual workflow run defaults to dry-run.
 - Do not create/push `v1.0.0` until all registry-side setup and package metadata checks are complete.
 - The first crates.io and npm publishes are deliberate bootstrap operations; they are not dry-runs.
-- After bootstrap, remove long-lived registry tokens and use OIDC for subsequent publishing.
+- After OIDC publishing is successfully established, remove the corresponding long-lived bootstrap tokens.
