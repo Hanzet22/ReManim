@@ -3,7 +3,7 @@
  * This TypeScript surface is dependency-free and mirrors the stable,
  * portable subset of the Rust core. Rendering/scene orchestration remains Rust-only.
  */
-export const VERSION = "1.0.0";
+export const VERSION = "1.0.1";
 export function version(): string { return VERSION; }
 
 export type Point3 = readonly [number, number, number];
