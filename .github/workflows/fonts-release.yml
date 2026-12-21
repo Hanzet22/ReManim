@@ -1,0 +1,70 @@
+name: Release optional fonts pack
+
+# Fonts remain a separate optional GitHub Release asset; they are never
+# bundled into the crates.io, npm, or JSR packages.
+
+on:
+  push:
+    tags:
+      - 'fonts-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag (e.g. fonts-v0.1.0)'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-fonts:
+    name: Build and attach optional fonts archive
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Validate font assets and release version
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          test -d assets/fonts || { echo "::error::assets/fonts is missing"; exit 1; }
+          [[ "$VERSION" =~ ^fonts-v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::Invalid fonts release tag: $VERSION"
+            exit 1
+          }
+
+      - name: Build fonts archive
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          ARCHIVE_VERSION="${VERSION#fonts-v}"
+          cd assets
+          zip -r -q -7 "../remanim-fonts-${ARCHIVE_VERSION}.zip" fonts
+          ls -lh "../remanim-fonts-${ARCHIVE_VERSION}.zip"
+
+      - name: Create GitHub release with optional fonts asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          ARCHIVE_VERSION="${VERSION#fonts-v}"
+          ARCHIVE="remanim-fonts-${ARCHIVE_VERSION}.zip"
+          NOTES=$(cat <<'EOF'
+          Optional ReManim font collection (Fontesk / SIL Open Font License).
+
+          This archive is separate from crates.io, npm, and JSR packages.
+          It includes the fonts, per-family licenses, and metadata.
+          Load a font by file path with the relevant ReManim font API.
+          EOF
+          )
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" "$ARCHIVE" --clobber
+          else
+            gh release create "$VERSION" "$ARCHIVE" --title "ReManim Fonts (optional) $VERSION" --notes "$NOTES"
+          fi

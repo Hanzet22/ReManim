@@ -1,0 +1,81 @@
+name: Publish npm package (remanim)
+
+# npm Trusted Publishing uses the npm CLI's direct GitHub OIDC integration.
+# Requires npm >= 11.5.1 / Node >= 22.14 and a GitHub-hosted runner.
+# Registry configuration must match Hanzet22/ReManim and this filename.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run only (tidak benar-benar publish)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build native binding and publish remanim
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Guard npm package directory
+        run: |
+          set -euo pipefail
+          if [ ! -f packages/remanim-npm/package.json ]; then
+            echo "::error::packages/remanim-npm/package.json is missing. Complete the npm packaging phase before publishing."
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            packages/remanim-rust
+            packages/remanim-npm
+
+      - name: Setup Node.js 24 (npm >= 11.5.1)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Install @napi-rs/cli
+        working-directory: packages/remanim-npm
+        run: npm install --no-save @napi-rs/cli@2
+
+      - name: Build native binding (linux-x64-gnu)
+        working-directory: packages/remanim-npm
+        run: npx napi build --release --platform --target x86_64-unknown-linux-gnu
+
+      - name: Smoke test
+        working-directory: packages/remanim-npm
+        run: node examples/demo.js
+
+      # npm publish --dry-run does not need OIDC. Real publish uses OIDC
+      # automatically; no NPM_TOKEN or setup-node auth token is configured.
+      - name: Publish to npm
+        working-directory: packages/remanim-npm
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            npm publish --dry-run --access public
+          else
+            npm publish --access public
+          fi
