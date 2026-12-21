@@ -1,9 +1,15 @@
 # @hg-base-org/remanim
-ReManim native Node.js binding, version 1.0.0. Initial binary support is Linux x64 GNU/glibc only.
+
+Native N-API geometry and animation primitives for ReManim. Version 1.0.0 ships a Linux x64 GNU/glibc binary.
+
 ```js
-const remanim = require('@hg-base-org/remanim');
-console.log(remanim.version());
-console.log(remanim.lineLength(0, 0, 0, 3, 4, 0));
-console.log(remanim.circleCurveCount(1));
+const r = require("@hg-base-org/remanim");
+console.log(r.version());
+console.log(r.lineLength(0,0,0,3,4,0));
+console.log(r.smooth(0.5));
+console.log(r.cubicBezierPoint(0,0,0, 1,0,0, 1,1,0, 2,1,0, 0.5));
 ```
-The initial API is limited to version and geometry helpers. Full scene, math, and renderer bindings are not yet exposed.
+
+Exports: version, lineLength, circleCurveCount, cubicBezierPoint, cubicBezierTangent, linear, smooth, easeInOut, easeOutCubic, thereAndBack, rushInto, rushFrom, wiggle.
+
+This package does not yet expose Rust scene, math-text, raster-rendering, or video-writing APIs. Other platforms are not included in v1.0.0.
