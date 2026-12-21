@@ -1,55 +1,31 @@
 name: Publish JSR package (@hanzet22/remanim)
-
-# JSR Trusted Publishing uses direct GitHub OIDC; no JSR_TOKEN or
-# GitHub environment is required by JSR itself. Link Hanzet22/ReManim
-# in the JSR package settings before publishing.
-
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Dry run only (tidak benar-benar publish)'
+        description: 'Dry run only (does not publish)'
         type: boolean
         default: true
-
 permissions:
   contents: read
-
 jobs:
   publish:
-    name: Publish TypeScript package to JSR
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v6
-
-      - name: Guard JSR package directory
-        run: |
-          set -euo pipefail
-          if [ ! -f packages/remanim-jsr/jsr.json ]; then
-            echo "::error::packages/remanim-jsr/jsr.json is missing. Complete the JSR packaging phase before publishing."
-            exit 1
-          fi
-
-      - name: Setup Node.js 24
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
           package-manager-cache: false
-
-      - name: Publish to JSR (OIDC, no token)
+      - name: JSR publish dry-run
         working-directory: packages/remanim-jsr
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          set -euo pipefail
-          if [ "$DRY_RUN" = "true" ]; then
-            npx --yes jsr@latest publish --dry-run
-          else
-            npx --yes jsr@latest publish
-          fi
+        run: npx --yes jsr@latest publish --dry-run
+      - name: Publish to JSR
+        if: inputs.dry_run != true
+        working-directory: packages/remanim-jsr
+        run: npx --yes jsr@latest publish

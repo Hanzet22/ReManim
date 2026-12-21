@@ -1,23 +1,41 @@
 # ReManim
 
-Sebuah Port dari Manim (Community Edition) dan ManimGL (Grant Sanderson) menjadi satu kesatuan Untuk Library Rust, NPM, dan JSR.
+ReManim is a Rust-first vector animation engine inspired by Manim Community Edition and ManimGL.
 
-## Status
+## v1.0.0 packaging target
 
-Sedang dalam pengembangan awal (skeleton workspace). Lihat `NOTES.md` untuk roadmap.
+This branch prepares the first multi-registry package version. It does not create a release tag or publish to any registry.
 
-## Arsitektur
+## Rust workspace
 
-- `remanim-core` — Mobject, VMobject, bezier, rate functions
-- `remanim-math` — Math text: LaTeX, KaTeX, MathML
-- `remanim-render` — renderer + video writer
-- `remanim-scene` — Scene, Animation, self.play()
-- `remanim-cli` — binary `remanim`
+- remanim-core — vector geometry, mobjects, Bézier utilities, rate functions
+- remanim-math — LaTeX-subset, MathML, and text layout
+- remanim-render — raster renderer and FFmpeg-backed video writer
+- remanim-scene — scene graph and animation timeline
+- remanim-cli — remanim command-line application
 
-## Target distribusi
+```sh
+cargo test --workspace
+cargo run -p remanim-cli -- version
+```
 
-| Target | Mekanisme |
-|---|---|
-| Rust (crates.io) | core + semua crate |
-| NPM | napi-rs binding |
-| JSR / Deno | wasm-bindgen binding |
+## JavaScript packages
+
+| Registry | Package | Initial API |
+|---|---|---|
+| npm | @hanzet22/remanim | Native N-API binding; Linux x64 GNU only |
+| JSR | @hanzet22/remanim | Portable TypeScript geometry helpers |
+
+Both JS packages expose version, lineLength, and circleCurveCount. They do not yet expose the complete Rust scene, math, or renderer APIs. JSR is TypeScript, not wasm-bindgen.
+
+## Trusted publishing prerequisites
+
+- crates.io Trusted Publishing: repository Hanzet22/ReManim, workflow publish-crates.yml.
+- npm Trusted Publishing: package @hanzet22/remanim, repository Hanzet22/ReManim, workflow publish-npm.yml.
+- JSR: link @hanzet22/remanim to this GitHub repository.
+
+A v* tag triggers real publishing workflows. Create v1.0.0 only after this PR is merged, all dry-runs pass, the package namespace/scope is controlled, and registry trust settings are verified.
+
+## License
+
+AGPL-3.0-only. See LICENSE.
