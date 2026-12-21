@@ -17,12 +17,12 @@ Prinsip keamanan yang dipakai:
 | | crates.io | npm | JSR |
 |---|---|---|---|
 | Mekanisme OIDC | **Token exchange**: JWT OIDC GitHub ditukar token sementara 30 menit | **Langsung**: npm CLI otomatis memakai OIDC | **Langsung**: `jsr publish` otomatis memakai OIDC |
-| Action/CLI | `rust-lang/crates-io-auth-action@v1` + `cargo publish` | `npm publish` (CLI ≥ 11.5.1) | `npx jsr publish` |
+| Action/CLI | `rust-lang/crates-io-auth-action@v1` + `cargo publish` | `npm stage publish` / `npm publish` (CLI ≥ 11.15.0) | `npx jsr publish` |
 | Izin workflow | `contents: read` + `id-token: write` | `contents: read` + `id-token: write` | `contents: read` + `id-token: write` |
 | Config di registry | **Per crate**: Settings → Trusted Publishing (owner, repo, workflow filename, environment ops.) | **Per package**: npmjs.com → Settings → Trusted publishing (user, repo, workflow filename, environment ops., allowed actions) | **Link repo** di package settings jsr.io (tanpa field workflow/environment) |
 | Environment GitHub | Opsional (`release`) | Opsional (`release`) | Tidak ada konsep environment |
 | Provenance | — | Otomatis (public repo/package) | Otomatis (hanya via GitHub Actions OIDC) |
-| Publish pertama | **Wajib token API biasa** (crate harus sudah ada) | Konfigurasi **kadaluarsa 2 hari** jika publish pertama belum terjadi | Package dibuat saat publish pertama (auth browser) |
+| Publish pertama | **Wajib token API biasa** (crate harus sudah ada) | `npm stage publish` membuat placeholder `0.0.0-stage`; versi staged disetujui manual dengan 2FA | Package dibuat saat publish pertama (auth browser) |
 
 ## 2. Dokumentasi resmi yang dipakai
 
@@ -93,16 +93,20 @@ Nilai berikut harus **persis** sama antara workflow dan konfigurasi registry:
    `@hanzet22`; jangan mengubah package JSR.
 2. Metadata npm di `packages/remanim-npm/package.json` dan README
    diselaraskan ke `@hg-base-org/remanim`.
-3. Upaya bootstrap token sebelumnya gagal dengan npm `EOTP`. Jangan
-   mengulangi workflow dengan `bootstrap_token=true`.
-4. Setelah package organisasi tersedia di npm, buka pengaturan package
-   `@hg-base-org/remanim` → Settings → Trusted Publisher → GitHub Actions.
-   Isi GitHub owner `Hanzet22`, repository `ReManim`, workflow
+3. Workflow memakai npm CLI `11.15.0` atau lebih baru, lalu menjalankan
+   `npm stage publish` dengan `NPM_TOKEN` ketika `bootstrap_token=true`.
+   Jalur staged tidak memerlukan OTP pada saat staging; jangan ulangi
+   `npm publish` token biasa yang sebelumnya gagal dengan `EOTP`.
+4. Staging pertama membuat placeholder publik `0.0.0-stage` dan menahan
+   versi aktual `1.0.0` di Staged Packages. Owner harus meninjau lalu
+   menyetujui versi staged dengan authenticator 2FA di npmjs.com.
+5. Setelah `@hg-base-org/remanim` tersedia, buka Settings → Trusted Publisher
+   → GitHub Actions. Isi owner `Hanzet22`, repository `ReManim`, workflow
    `publish-npm.yml`, dan environment `release`.
-5. Jalankan workflow **Publish npm package (@hg-base-org/remanim)** dengan
-   `dry_run=false` dan `bootstrap_token=false` agar memakai GitHub OIDC.
-6. Trusted Publisher baru harus menyelesaikan publish OIDC pertama dalam
-   2 hari. Konfigurasikan ketika workflow siap dijalankan.
+6. Publish OIDC sukses pertama harus selesai dalam 2 hari. Karena versi
+   `1.0.0` sudah dipakai untuk bootstrap staged, versi OIDC berikutnya harus
+   dinaikkan (misalnya `1.0.1`) dan dijalankan dengan `dry_run=false`,
+   `bootstrap_token=false`.
 
 ### 5.4 JSR
 1. Buat scope di https://jsr.io/new (mis. `hanzet22`).
