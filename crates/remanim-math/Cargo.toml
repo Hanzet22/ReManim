@@ -7,6 +7,6 @@ repository.workspace = true
 readme.workspace = true
 description = "LaTeX-subset, MathML, and text layout for ReManim"
 [dependencies]
-remanim-core = { version = "1.0.0", path = "../remanim-core" }
+remanim-core = { version = "1.0.1", path = "../remanim-core" }
 thiserror = { workspace = true }
 owned_ttf_parser = { version = "0.25", default-features = false, features = ["std"] }
