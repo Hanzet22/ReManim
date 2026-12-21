@@ -31,16 +31,17 @@ crates.io Trusted Publishing only works after a crate has been published once. T
 The npm package must use the organization scope `@hg-base-org`; the personal scope `@hanzet22` is not the target for this registry.
 
 1. Confirm that the package metadata is `@hg-base-org/remanim` (in `packages/remanim-npm/package.json`).
-2. The first package creation/publication must be completed under the `hg-base-org` organization. The previous token-based attempt failed with npm `EOTP`; do not repeat that bootstrap-token run.
-3. Once the package exists, open its npm organization package settings and configure **Trusted Publisher**:
+2. Run **Publish npm package (@hg-base-org/remanim)** with `dry_run=false` and `bootstrap_token=true`. This uses `npm stage publish` with the existing `NPM_TOKEN`; it does not require an OTP prompt.
+3. npm creates a public placeholder version `0.0.0-stage` and stages the actual `1.0.0` package. Sign in to npmjs.com, open the organization's **Staged Packages**, inspect the staged package, and approve it with your authenticator 2FA. Approval is a one-time manual action.
+4. After `@hg-base-org/remanim` exists, configure **Trusted Publisher** in its npm settings:
    - Provider: GitHub Actions
    - GitHub owner: `Hanzet22`
    - Repository: `ReManim`
    - Workflow filename: `publish-npm.yml`
    - Environment: `release`
-4. Run **Publish npm package (@hg-base-org/remanim)** with `dry_run=false` and `bootstrap_token=false` to use GitHub OIDC.
+5. The next npm version must complete the first successful OIDC publish within 2 days of configuring Trusted Publisher. Since `1.0.0` is used by the staged bootstrap, the next publish should be a version bump (for example `1.0.1`) with `dry_run=false` and `bootstrap_token=false`.
 
-A new npm Trusted Publisher configuration must complete its first successful OIDC publish within 2 days. Create the configuration only when the workflow is ready to run. Keep the bootstrap secret out of source control; never paste token values into chat.
+The workflow installs npm CLI 11.15.0 because staged publishing requires npm 11.15.0 or later. Keep the bootstrap secret out of source control; never paste token values into chat.
 
 ## JSR
 
