@@ -1,0 +1,65 @@
+name: Release optional fonts pack
+
+# Kebijakan Custom Font OPSIONAL (bukan satu paket):
+# - Koleksi font di assets/fonts/ TIDAK ikut di-bundle ke package
+#   crates.io / npm / JSR. Ketiga package dilarang meng-include assets/.
+# - Font didistribusikan SEBAGAI ASSET RELEASE GITHUB terpisah
+#   (unduh opsional), lengkap dengan folder Licenses/ + Metadata/
+#   yang ada di dalam assets/fonts (lisensi OFL Fontesk).
+# - Konsumen memuat font via path file (TtfGlyphFont::from_file /
+#   TextRenderer::with_default_font) - tidak ada embed di library.
+#
+# Batasan: ukuran asset release GitHub maksimal 2 GiB per file.
+# Koleksi ini ~1.5 GB (sebelum kompresi) - masih di bawah batas,
+# namun bila terus bertumbuh, pecah per keluarga font atau per abjad.
+
+on:
+  push:
+    tags:
+      - 'fonts-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Tag rilis (mis. fonts-v0.1.0). Wajib saat trigger manual.'
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-fonts:
+    name: Build and attach optional fonts archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build fonts archive (assets/fonts + Licenses + Metadata)
+        run: |
+          cd assets
+          zip -r -q -7 "../remanim-fonts-${VERSION}.zip" fonts
+          ls -lh "../remanim-fonts-${VERSION}.zip"
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+
+      - name: Create GitHub release with optional fonts asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" "remanim-fonts-${VERSION}.zip" --clobber
+          else
+            gh release create "$VERSION" "remanim-fonts-${VERSION}.zip" \
+              --title "ReManim Fonts (opsional) ${VERSION}" \
+              --notes "Koleksi font Fontesk (SIL Open Font License) ReManim.
+
+          **Asset OPSIONAL** - bukan bagian dari package crates.io/npm/JSR.
+          Unduh manual bila ingin memakai custom font, lalu muat via path:
+          \`TtfGlyphFont::from_file(\"<font>.ttf\")\` (Rust) atau set path font
+          pada API binding JS.
+
+          Arsip memuat folder \`fonts/Licenses/\` dan \`fonts/Metadata/\`
+          berisi lisensi OFL per keluarga font."
+          fi
