@@ -9,7 +9,7 @@ on:
         type: boolean
         default: true
       bootstrap_token:
-        description: 'Use NPM_TOKEN for the first publication only'
+        description: 'Stage the first package version using NPM_TOKEN (OTP-free); approve it on npmjs.com'
         type: boolean
         default: false
 permissions:
@@ -32,7 +32,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
       - name: Ensure npm OIDC support
-        run: npm install --global npm@11.5.1
+        run: npm install --global npm@11.15.0
       - name: Build Linux x64 native addon
         run: |
           set -euo pipefail
@@ -56,7 +56,7 @@ jobs:
               echo "::error::bootstrap_token=true requires the NPM_TOKEN GitHub Secret."
               exit 1
             fi
-            NODE_AUTH_TOKEN="$NPM_TOKEN" npm publish --access public --provenance
+            NODE_AUTH_TOKEN="$NPM_TOKEN" npm stage publish --access public
           else
             npm publish --access public --provenance
           fi
