@@ -1,21 +1,8 @@
 name: Publish JSR package (@hanzet22/remanim)
 
-# Trusted Publishing (OIDC) JSR - mekanisme LANGSUNG (tanpa token):
-# `jsr publish` otomatis memakai OIDC token GitHub Actions ketika dijalankan
-# di Actions dengan izin id-token: write. Tidak ada JSR_TOKEN, tidak ada
-# konsep "environment" di JSR - konfigurasinya cukup MEM-link package ke
-# repository GitHub di pengaturan package di jsr.io.
-#
-# Konfigurasi yang HARUS cocok di sisi jsr.io:
-#   - Scope & package dibuat di https://jsr.io/new (mis. @hanzet22/remanim)
-#   - Package settings di jsr.io -> masukkan repository "Hanzet22/ReManim"
-#     -> klik "Link"
-# Provenance attestation hanya tersedia bila publish dari GitHub Actions
-# via OIDC (publish berbasis token tidak menghasilkan provenance).
-#
-# Referensi resmi:
-# - https://jsr.io/docs/publishing (bagian "Publishing from GitHub Actions")
-# - https://jsr.io/docs/trust
+# JSR Trusted Publishing uses direct GitHub OIDC; no JSR_TOKEN or
+# GitHub environment is required by JSR itself. Link Hanzet22/ReManim
+# in the JSR package settings before publishing.
 
 on:
   push:
@@ -35,12 +22,19 @@ jobs:
   publish:
     name: Publish TypeScript package to JSR
     runs-on: ubuntu-latest
-    environment: release
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v6
+
+      - name: Guard JSR package directory
+        run: |
+          set -euo pipefail
+          if [ ! -f packages/remanim-jsr/jsr.json ]; then
+            echo "::error::packages/remanim-jsr/jsr.json is missing. Complete the JSR packaging phase before publishing."
+            exit 1
+          fi
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v6
@@ -48,12 +42,10 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
-      # jsr.json berisi name/version/exports + publish.include/exclude
-      # (fase packaging: pastikan assets/fonts TIDAK masuk include).
       - name: Publish to JSR (OIDC, no token)
         working-directory: packages/remanim-jsr
         env:
-          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           if [ "$DRY_RUN" = "true" ]; then
