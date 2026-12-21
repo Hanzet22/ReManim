@@ -69,6 +69,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Run JSR tests
+        working-directory: packages/remanim-jsr
+        run: deno test
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -76,3 +82,22 @@ jobs:
       - name: JSR dry-run
         working-directory: packages/remanim-jsr
         run: npx --yes jsr@latest publish --dry-run
+
+  morph-render:
+    name: Render 3-second rectangle-to-circle morph
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Render and verify 91 frames
+        run: cargo test -p remanim-cli --test rectangle_to_circle -- --nocapture
+      - name: Upload rendered PNG sequence
+        uses: actions/upload-artifact@v6
+        with:
+          name: remanim-rectangle-to-circle-3s-frames
+          path: target/morph-rectangle-to-circle/*.png
+          if-no-files-found: error
+          retention-days: 14
