@@ -1,0 +1,41 @@
+SIL Open Font License (OFL) 1.1
+1. Preamble
+The goals of the Open Font License (OFL) are to stimulate worldwide development of collaborative font projects,
+to support the font creation efforts of academic and linguistic communities, and to provide a free and open
+framework in which fonts may be shared and improved in partnership with others.
+The OFL allows the licensed fonts to be used, studied, modified, and redistributed freely as long as they are not
+sold by themselves. The fonts, including any derivative works, can be bundled, embedded, redistributed, and/or
+sold with any software, provided that any Reserved Font Names are not used by derivative works.
+The fonts and derivatives, however, cannot be released under any other type of license. The requirement for
+fonts to remain under this license does not apply to any document created using the fonts or their derivatives.
+2. Permission & Conditions
+This license applies to any font files released under the OFL, including the font Hyrax.
+2.1 Permissions
+You are allowed to:
+Use the font in any medium, whether for personal or commercial purposes.
+Embed or bundle the font with software or documents, subject to the restrictions below.
+Modify the font or create derivative works based on it.
+2.2 Restrictions
+No Selling by Itself: The font cannot be sold on its own.
+Attribution Required: If you modify the font, you must include a note in the font’s metadata stating what was
+changed.
+Reserved Names: The Reserved Font Name "Hyrax" cannot be used for any derivative works unless explicit
+written permission is granted by the original author.
+Bundling Allowed: You may bundle the font with software or documents for redistribution, but you cannot sell the
+font alone or re-license it under a different license.
+3. Derivatives and Redistribution
+Any redistribution of the font or its derivative works must include this license, unaltered, along with the font files.
+Derivative works may only use the font’s Reserved Font Names if explicit written permission is granted by the
+original author.
+4. Disclaimer
+THE FONT IS PROVIDED "AS IS," WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE
+LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OR DISTRIBUTION
+OF THE FONT.
+Reserved Font Name: Hyrax
+Designer: João Ares, Arcano - Oficina Criativa
+Contact: arcano_dg@outlook.com
+Portfolio: https://www.behance.net/joaoaresdesign
+For more details about the SIL Open Font License, visit:
+https://scripts.sil.org/OFL

@@ -1,0 +1,12 @@
+[package]
+name = "remanim-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Math text pipeline for ReManim: LaTeX, KaTeX, and MathML"
+
+[dependencies]
+remanim-core = { path = "../remanim-core" }
+thiserror = { workspace = true }
+owned_ttf_parser = { version = "0.25", default-features = false, features = ["std"] }
