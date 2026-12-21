@@ -1,5 +1,5 @@
 {
-  "name": "@hanzet22/remanim",
+  "name": "@hg-base-org/remanim",
   "version": "1.0.0",
   "description": "Native Node.js geometry bindings for the ReManim Rust animation engine",
   "license": "AGPL-3.0-only",

@@ -87,17 +87,22 @@ Nilai berikut harus **persis** sama antara workflow dan konfigurasi registry:
 3. Opsional (disarankan): hapus/rotasi token API setelah trusted publishing
    terbukti jalan.
 
-### 5.3 npm
-1. Package `remanim` harus sudah ada → **publish pertama** sekali saja:
-   dari mesin lokal `npm login` lalu `npm publish` di
-   `packages/remanim-npm` (atau pakai token granular sekali pakai).
-2. npmjs.com → Packages → `remanim` → **Settings → Trusted publishing →
-   Add trusted publisher → GitHub Actions**: `Hanzet22` / `ReManim` /
-   `publish-npm.yml` / environment `release`.
-3. **Penting: publish pertama via OIDC harus sukses dalam 2 hari** sejak
-   konfigurasi dibuat, kalau tidak, konfigurasi kadaluarsa (hapus + buat lagi).
-4. Setelah terbukti: Settings → Publishing access → *"Require two-factor
-   authentication and disallow tokens"* — trusted publishing tetap bekerja.
+### 5.3 npm organization package
+1. Package npm ReManim harus memakai scope organisasi **`@hg-base-org`**,
+   sehingga nama finalnya **`@hg-base-org/remanim`**. Scope JSR tetap
+   `@hanzet22`; jangan mengubah package JSR.
+2. Metadata npm di `packages/remanim-npm/package.json` dan README
+   diselaraskan ke `@hg-base-org/remanim`.
+3. Upaya bootstrap token sebelumnya gagal dengan npm `EOTP`. Jangan
+   mengulangi workflow dengan `bootstrap_token=true`.
+4. Setelah package organisasi tersedia di npm, buka pengaturan package
+   `@hg-base-org/remanim` → Settings → Trusted Publisher → GitHub Actions.
+   Isi GitHub owner `Hanzet22`, repository `ReManim`, workflow
+   `publish-npm.yml`, dan environment `release`.
+5. Jalankan workflow **Publish npm package (@hg-base-org/remanim)** dengan
+   `dry_run=false` dan `bootstrap_token=false` agar memakai GitHub OIDC.
+6. Trusted Publisher baru harus menyelesaikan publish OIDC pertama dalam
+   2 hari. Konfigurasikan ketika workflow siap dijalankan.
 
 ### 5.4 JSR
 1. Buat scope di https://jsr.io/new (mis. `hanzet22`).
