@@ -1,21 +1,15 @@
-name: Publish npm package (@hg-base-org/remanim)
+name: Stage npm package (@hg-base-org/remanim)
+
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: 'Dry run only (does not publish)'
-        type: boolean
-        default: true
-      bootstrap_token:
-        description: 'Stage the first package version using NPM_TOKEN (OTP-free); approve it on npmjs.com'
-        type: boolean
-        default: false
+
 permissions:
   contents: read
+
 jobs:
-  publish:
+  stage:
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -23,40 +17,52 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v6
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
+
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
-      - name: Ensure npm OIDC support
-        run: npm install --global npm@11.15.0
+
+      - name: Install npm with staged publishing support
+        run: |
+          npm install --global npm@11.15.0
+          npm --version
+
       - name: Build Linux x64 native addon
         run: |
           set -euo pipefail
           cargo build --release -p remanim-node
           cp target/release/libremanim_node.so packages/remanim-npm/remanim.node
+
       - name: Smoke test
         working-directory: packages/remanim-npm
         run: npm test
-      - name: Publish to npm
+
+      - name: Create npm tarball
+        working-directory: packages/remanim-npm
+        run: npm pack --json
+
+      - name: Upload npm tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: remanim-npm-1.0.0
+          path: packages/remanim-npm/*.tgz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Stage package for maintainer approval
         working-directory: packages/remanim-npm
         env:
-          DRY_RUN: ${{ inputs.dry_run }}
-          BOOTSTRAP_TOKEN: ${{ inputs.bootstrap_token }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
-          if [ "$DRY_RUN" = "true" ]; then
-            npm publish --dry-run --access public
-          elif [ "$BOOTSTRAP_TOKEN" = "true" ]; then
-            if [ -z "${NPM_TOKEN:-}" ]; then
-              echo "::error::bootstrap_token=true requires the NPM_TOKEN GitHub Secret."
-              exit 1
-            fi
-            NODE_AUTH_TOKEN="$NPM_TOKEN" npm stage publish --access public
-          else
-            npm publish --access public --provenance
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::NPM_TOKEN GitHub Secret is missing."
+            exit 1
           fi
+          npm stage publish --access public --provenance
