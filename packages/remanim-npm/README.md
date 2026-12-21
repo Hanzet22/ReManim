@@ -1,15 +1,38 @@
 # @hg-base-org/remanim
 
-Native N-API geometry and animation primitives for ReManim. Version 1.0.0 ships a Linux x64 GNU/glibc binary.
+Native N-API geometry and animation primitives for ReManim **v1.0.1**.
+
+## Install
+
+```sh
+npm install @hg-base-org/remanim
+```
+
+## Quick start
 
 ```js
 const r = require("@hg-base-org/remanim");
 console.log(r.version());
-console.log(r.lineLength(0,0,0,3,4,0));
-console.log(r.smooth(0.5));
-console.log(r.cubicBezierPoint(0,0,0, 1,0,0, 1,1,0, 2,1,0, 0.5));
+console.log(r.lineLength(0,0,0,3,4,0)); // 5
+const point = r.cubicBezierPoint(0,0,0, 1,0,0, 1,1,0, 2,1,0, 0.5);
+console.log(point, r.smooth(0.5), r.wiggle(0.25, 2));
 ```
 
-Exports: version, lineLength, circleCurveCount, cubicBezierPoint, cubicBezierTangent, linear, smooth, easeInOut, easeOutCubic, thereAndBack, rushInto, rushFrom, wiggle.
+## API
 
-This package does not yet expose Rust scene, math-text, raster-rendering, or video-writing APIs. Other platforms are not included in v1.0.0.
+- Geometry: `lineLength`, `circleCurveCount`
+- Cubic Bézier: `cubicBezierPoint`, `cubicBezierTangent`
+- Rate functions: `linear`, `smooth`, `easeInOut`, `easeOutCubic`, `thereAndBack`, `rushInto`, `rushFrom`, `wiggle`
+- Metadata: `version`
+
+Bézier functions accept four control points as twelve numeric coordinates followed by parameter `t`; they return a three-element `[x, y, z]` array.
+
+## Platform support
+
+v1.0.1 currently builds a Linux x64 GNU/glibc native binary. Other operating systems and architectures are not shipped in this version.
+
+## Scope
+
+Rust `Scene`, MathText, raster renderer, video writer, and FFmpeg orchestration remain Rust APIs. They are not exposed through this npm package yet.
+
+License: AGPL-3.0-only.
