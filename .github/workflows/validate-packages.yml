@@ -1,8 +1,7 @@
 name: Validate packages (dry-run, never publish)
 
-# Pemeriksaan pra-rilis: menjalankan dry-run ketiga registry di CI
-# TANPA id-token dan TANPA publish. Hanya trigger manual
-# (workflow_dispatch) supaya tidak mengganggu fase 6 / branch lain.
+# Manual pre-release validation only. No id-token permission is granted
+# and every registry command is explicitly a dry-run.
 
 on:
   workflow_dispatch: {}
@@ -16,51 +15,48 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Validasi sintaks YAML semua workflow
+      - name: Validate every workflow YAML file
         run: |
-          python3 - <<'PY'
-          import glob, sys, yaml
-          ok = True
-          for f in sorted(glob.glob('.github/workflows/*.yml')):
-              try:
-                  with open(f) as fh:
-                      doc = yaml.safe_load(fh)
-                  assert isinstance(doc, dict), "top-level YAML must be a mapping"
-                  # PyYAML's YAML 1.1 resolver may parse the GitHub Actions
-                  # key "on" as boolean True; accept either representation.
-                  assert 'on' in doc or True in doc, "missing GitHub Actions trigger key: on"
-                  assert isinstance(doc.get('jobs'), dict) and doc['jobs'], "missing or empty jobs mapping"
-                  print(f"OK  {f} (jobs: {list(doc['jobs'].keys())})")
-              except Exception as e:
-                  ok = False
-                  print(f"ERR {f}: {e}")
-          sys.exit(0 if ok else 1)
-          PY
+          ruby - <<'RUBY'
+          require "yaml"
+          files = Dir.glob(".github/workflows/*.{yml,yaml}").sort
+          abort "No workflow YAML files found" if files.empty?
+          failed = false
+          files.each do |file|
+            begin
+              doc = YAML.safe_load_file(file, permitted_classes: [], aliases: false)
+              raise "top-level YAML must be a mapping" unless doc.is_a?(Hash)
+              raise "missing GitHub Actions trigger key: on" unless doc.key?("on") || doc.key?(true)
+              raise "missing or empty jobs mapping" unless doc["jobs"].is_a?(Hash) && !doc["jobs"].empty?
+              puts "OK  #{file} (jobs: #{doc["jobs"].keys.join(", ")})"
+            rescue => e
+              failed = true
+              warn "ERR #{file}: #{e.message}"
+            end
+          end
+          exit(failed ? 1 : 0)
+          RUBY
 
   rust-validate:
     name: cargo publish --dry-run (crates.io)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Pilih workspace (packages/remanim-rust bila sudah ada, else root)
+      - name: Select Rust workspace
         run: |
           if [ -f packages/remanim-rust/Cargo.toml ]; then
             echo "WS=packages/remanim-rust" >> "$GITHUB_ENV"
           elif [ -f Cargo.toml ]; then
             echo "WS=." >> "$GITHUB_ENV"
           else
-            echo "WS=" >> "$GITHUB_ENV"
+            echo "::error::No Cargo workspace found"
+            exit 1
           fi
-      - name: Install Rust toolchain
-        if: env.WS != ''
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo build
-        if: env.WS != ''
-        uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ env.WS }}
-      - name: Dry-run publish per crate (urutan dependensi)
-        if: env.WS != ''
+      - name: Dry-run publish per crate (dependency order)
         working-directory: ${{ env.WS }}
         run: |
           set -euo pipefail
@@ -74,37 +70,40 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Cek ketersediaan package npm
+      - name: Check npm package availability
+        id: package
         run: |
-          if [ ! -f packages/remanim-npm/package.json ]; then
-            echo "::notice::packages/remanim-npm belum ada - lewati"
-            echo "SKIP=yes" >> "$GITHUB_ENV"
+          if [ -f packages/remanim-npm/package.json ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::packages/remanim-npm is not present yet; npm validation is skipped."
           fi
-      - if: env.SKIP == ''
+      - if: steps.package.outputs.available == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
-      - if: env.SKIP == ''
+      - if: steps.package.outputs.available == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             packages/remanim-rust
             packages/remanim-npm
-      - if: env.SKIP == ''
+      - if: steps.package.outputs.available == 'true'
         uses: actions/setup-node@v6
         with:
           node-version: '24'
           package-manager-cache: false
-      - if: env.SKIP == ''
+      - if: steps.package.outputs.available == 'true'
         working-directory: packages/remanim-npm
         run: npm install --no-save @napi-rs/cli@2
-      - if: env.SKIP == ''
+      - if: steps.package.outputs.available == 'true'
         working-directory: packages/remanim-npm
         run: npx napi build --release --platform --target x86_64-unknown-linux-gnu
-      - if: env.SKIP == ''
+      - if: steps.package.outputs.available == 'true'
         working-directory: packages/remanim-npm
         run: node examples/demo.js
-      - if: env.SKIP == ''
+      - if: steps.package.outputs.available == 'true'
         working-directory: packages/remanim-npm
         run: npm publish --dry-run --access public
 
@@ -113,10 +112,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Dry-run publish (atau lewati bila package belum ada)
+      - name: Dry-run publish (or skip before packaging)
         run: |
+          set -euo pipefail
           if [ -f packages/remanim-jsr/jsr.json ]; then
-            npx --yes jsr@latest publish --dry-run --cwd packages/remanim-jsr
+            cd packages/remanim-jsr
+            npx --yes jsr@latest publish --dry-run
           else
-            echo "::notice::packages/remanim-jsr belum ada (fase packaging) - lewati"
+            echo "::notice::packages/remanim-jsr is not present yet; JSR validation is skipped."
           fi
