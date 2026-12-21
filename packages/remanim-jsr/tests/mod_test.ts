@@ -22,7 +22,7 @@ Deno.test("Bezier evaluation and subdivision", () => {
   const [left,right] = splitCubicBezier(curve,0.5);
   assertEquals(left.p3,right.p0);
   assertEquals(partialCubicBezier(curve,0,1),curve);
-  assertEquals(partialCubicBezier(curve,0.5,0.5).p0,curve.p3);
+  const pointAtHalf = cubicBezierPoint(curve, 0.5);\n  const zeroLength = partialCubicBezier(curve,0.5,0.5);\n  assertEquals(zeroLength.p0, pointAtHalf);\n  assertEquals(zeroLength.p3, pointAtHalf);
 });
 Deno.test("curve counts and rate functions", () => {
   assertEquals(circleCurveCount(1),8);
