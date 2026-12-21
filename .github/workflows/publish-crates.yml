@@ -1,0 +1,87 @@
+name: Publish Rust crates (crates.io)
+
+# Trusted Publishing (OIDC) crates.io — mekanisme: TOKEN EXCHANGE.
+# OIDC JWT dari GitHub Actions ditukar menjadi token crates.io sementara
+# (berlaku 30 menit, otomatis dicabut) oleh action resmi
+# rust-lang/crates-io-auth-action@v1. Tidak ada token jangka panjang.
+#
+# Konfigurasi yang HARUS cocok di sisi crates.io (per crate, Settings ->
+# Trusted Publishing -> GitHub):
+#   Repository owner  : Hanzet22
+#   Repository name   : ReManim
+#   Workflow filename : publish-crates.yml
+#   Environment       : release (opsional)
+#
+# Referensi resmi:
+# - https://crates.io/docs/trusted-publishing
+# - https://github.com/rust-lang/crates-io-auth-action
+# - RFC 3691: https://rust-lang.github.io/rfcs/3691-trusted-publishing-cratesio.html
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run only (tidak benar-benar publish)'
+        type: boolean
+        default: true
+
+# Hanya izin minimum; id-token: write WAJIB untuk OIDC.
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish crates (core, math, render, scene, cli)
+    runs-on: ubuntu-latest
+    # Environment GitHub bernama "release" - buat di Settings -> Environments
+    # dengan protection rules (required reviewers, tag-only branches).
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/remanim-rust
+
+      # LANGKAH 1: tukar OIDC JWT GitHub menjadi token crates.io sementara.
+      # Post-step action ini otomatis mencabut token setelah job selesai.
+      - name: Authenticate with crates.io (OIDC token exchange)
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      # LANGKAH 2: publish 5 crate sesuai urutan dependensi internal.
+      # Urutan WAJIB: core -> math -> render -> scene -> cli
+      # (math/render bergantung core; scene bergantung core+math;
+      #  cli bergantung keempatnya).
+      # Catatan fase packaging: path dependency antar crate HARUS diberi
+      # `version = "0.1.0"` (mis. remanim-core = { path = "../remanim-core",
+      # version = "0.1.0" }) agar lolos verifikasi crates.io.
+      - name: Publish crates to crates.io
+        working-directory: packages/remanim-rust
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          CRATES=(remanim-core remanim-math remanim-render remanim-scene remanim-cli)
+          for c in "${CRATES[@]}"; do
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "::group::dry-run cargo publish $c"
+              cargo publish --dry-run --allow-dirty -p "$c"
+              echo "::endgroup::"
+            else
+              echo "::group::cargo publish $c"
+              cargo publish -p "$c"
+              echo "::endgroup::"
+            fi
+          done
