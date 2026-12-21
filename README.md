@@ -23,7 +23,7 @@ cargo run -p remanim-cli -- version
 
 | Registry | Package | Initial API |
 |---|---|---|
-| npm | @hanzet22/remanim | Native N-API binding; Linux x64 GNU only |
+| npm | @hg-base-org/remanim | Native N-API binding; Linux x64 GNU only |
 | JSR | @hanzet22/remanim | Portable TypeScript geometry helpers |
 
 Both JS packages expose version, lineLength, and circleCurveCount. They do not yet expose the complete Rust scene, math, or renderer APIs. JSR is TypeScript, not wasm-bindgen.
@@ -31,7 +31,7 @@ Both JS packages expose version, lineLength, and circleCurveCount. They do not y
 ## Trusted publishing prerequisites
 
 - crates.io Trusted Publishing: repository Hanzet22/ReManim, workflow publish-crates.yml.
-- npm Trusted Publishing: package @hanzet22/remanim, repository Hanzet22/ReManim, workflow publish-npm.yml.
+- npm Trusted Publishing: organization-scoped package @hg-base-org/remanim, repository Hanzet22/ReManim, workflow publish-npm.yml.
 - JSR: link @hanzet22/remanim to this GitHub repository.
 
 A v* tag triggers real publishing workflows. Create v1.0.0 only after this PR is merged, all dry-runs pass, the package namespace/scope is controlled, and registry trust settings are verified.
