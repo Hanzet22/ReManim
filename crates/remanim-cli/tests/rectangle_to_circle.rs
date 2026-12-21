@@ -26,8 +26,8 @@ fn renders_three_second_rectangle_to_circle_morph() {
     assert!(middle[0].width() > 0.0 && middle[0].height() > 0.0);
 
     // 30 fps over exactly 3 seconds: frames at 0.00s through 3.00s (91 PNGs).
-    let out = Path::new("target/morph-rectangle-to-circle");
-    fs::create_dir_all(out).expect("create frame output directory");
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/morph-rectangle-to-circle");
+    fs::create_dir_all(&out).expect("create frame output directory");
     let renderer = RasterRenderer::new(FrameSize::low());
     for frame in 0..=90 {
         let t = frame as f32 / 30.0;
