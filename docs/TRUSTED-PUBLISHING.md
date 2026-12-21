@@ -179,5 +179,5 @@ di luar cakupan persiapan Trusted Publishing):
   (harus hapus + buat ulang) dan kadaluarsa dalam 2 hari tanpa publish sukses.
 - npm trusted publishing hanya untuk GitHub-hosted runner.
 - Workflow publish mengasumsikan struktur `packages/…` yang baru ada setelah
-  fase packaging selesai; sebelum itu, jalankan `validate-packages.yml`
-  untuk memantau kesiapan.
+  fase packaging selesai; sebelum itu, jalankan `validate-packages.yml` untuk
+  memantau kesiapan.
