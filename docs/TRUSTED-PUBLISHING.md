@@ -81,11 +81,10 @@ Nilai berikut harus persis sama antara workflow dan konfigurasi registry:
    OIDC terbukti berhasil.
 
 ### 5.3 npm organization package
-
 1. Package npm ReManim harus memakai scope organisasi **`@hg-base-org`**,
    sehingga nama finalnya **`@hg-base-org/remanim`**. Scope JSR tetap
    `@hanzet22`; jangan mengubah package JSR.
-2. Metadata npm di `packages/remanim-npm/package.json` dan README sudah
+2. Metadata npm di `packages/remanim-npm/package.json` dan README
    diselaraskan ke `@hg-base-org/remanim`.
 3. Upaya bootstrap token sebelumnya gagal dengan npm `EOTP`. Jangan
    mengulangi workflow dengan `bootstrap_token=true`.
@@ -97,7 +96,6 @@ Nilai berikut harus persis sama antara workflow dan konfigurasi registry:
    `dry_run=false` dan `bootstrap_token=false` agar memakai GitHub OIDC.
 6. Trusted Publisher baru harus menyelesaikan publish OIDC pertama dalam
    2 hari. Konfigurasikan ketika workflow siap dijalankan.
-
 ### 5.4 JSR
 
 1. Scope JSR tetap `hanzet22`; package tetap `@hanzet22/remanim`.
