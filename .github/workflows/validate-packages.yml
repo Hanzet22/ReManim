@@ -25,9 +25,12 @@ jobs:
               try:
                   with open(f) as fh:
                       doc = yaml.safe_load(fh)
-                  assert isinstance(doc, dict) and 'on' in doc or True
-                  perms = doc.get('jobs', {}).get('publish', doc.get('jobs', {}))
-                  print(f"OK  {f} (jobs: {list(doc.get('jobs', {}).keys())})")
+                  assert isinstance(doc, dict), "top-level YAML must be a mapping"
+                  # PyYAML's YAML 1.1 resolver may parse the GitHub Actions
+                  # key "on" as boolean True; accept either representation.
+                  assert 'on' in doc or True in doc, "missing GitHub Actions trigger key: on"
+                  assert isinstance(doc.get('jobs'), dict) and doc['jobs'], "missing or empty jobs mapping"
+                  print(f"OK  {f} (jobs: {list(doc['jobs'].keys())})")
               except Exception as e:
                   ok = False
                   print(f"ERR {f}: {e}")
