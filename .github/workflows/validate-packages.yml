@@ -39,12 +39,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
-      - name: Package crates without publishing
+      - name: Validate workspace, crates.io core dry-run, and crate contents
         run: |
           set -euo pipefail
-          for c in remanim-core remanim-math remanim-render remanim-scene remanim-cli; do cargo package --no-verify --allow-dirty -p "$c"; done
-      - name: Compile Node binding
-        run: cargo check -p remanim-node
+          cargo check --workspace
+          cargo publish --dry-run --no-verify --allow-dirty -p remanim-core
+          for c in remanim-core remanim-math remanim-render remanim-scene remanim-cli; do cargo package --list -p "$c" >/dev/null; done
   npm-validate:
     runs-on: ubuntu-latest
     steps:

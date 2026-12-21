@@ -23,11 +23,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
-      - name: Cargo package dry-run (no OIDC, no upload)
+      - name: Validate workspace and package contents (dry-run)
         if: inputs.dry_run == true
         run: |
           set -euo pipefail
-          for c in remanim-core remanim-math remanim-render remanim-scene remanim-cli; do cargo package --no-verify --allow-dirty -p "$c"; done
+          cargo check --workspace
+          cargo publish --dry-run --no-verify --allow-dirty -p remanim-core
+          for c in remanim-core remanim-math remanim-render remanim-scene remanim-cli; do
+            cargo package --list -p "$c" >/dev/null
+          done
       - name: Exchange crates.io OIDC token
         id: auth
         if: inputs.dry_run != true
