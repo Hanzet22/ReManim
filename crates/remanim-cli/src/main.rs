@@ -31,7 +31,7 @@ fn main() {
 }
 
 fn help() {
-    println!("remanim v1.0.0 — port gabungan ManimCE + ManimGL ke Rust");
+    println!("remanim v1.0.1 — port gabungan ManimCE + ManimGL ke Rust");
     println!();
     println!("Pemakaian:");
     println!("  remanim demo                    render 3 frame PNG demo scene");
@@ -44,7 +44,7 @@ fn help() {
 }
 
 fn cmd_version() {
-    println!("remanim v1.0.0");
+    println!("remanim v1.0.1");
     println!("crates: remanim-core, remanim-math, remanim-render, remanim-scene, remanim-cli");
 }
 

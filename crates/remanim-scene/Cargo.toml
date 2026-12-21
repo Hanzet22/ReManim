@@ -7,5 +7,5 @@ repository.workspace = true
 readme.workspace = true
 description = "Scene graph and animation timeline for ReManim"
 [dependencies]
-remanim-core = { version = "1.0.0", path = "../remanim-core" }
-remanim-math = { version = "1.0.0", path = "../remanim-math" }
+remanim-core = { version = "1.0.1", path = "../remanim-core" }
+remanim-math = { version = "1.0.1", path = "../remanim-math" }

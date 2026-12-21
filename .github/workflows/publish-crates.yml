@@ -27,6 +27,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
+      - name: Test Rust workspace
+        run: cargo test --workspace
       - name: Validate workspace and package contents (dry-run)
         if: inputs.dry_run == true
         run: |
