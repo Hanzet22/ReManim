@@ -1,124 +1,183 @@
-# ReManim Trusted Publishing & Release Guide
+# Trusted Publishing (OIDC) — ReManim
 
-Dokumen ini menjelaskan alur publikasi ReManim melalui GitHub Actions dan OpenID Connect (OIDC). Workflow release menggunakan identitas GitHub Actions, bukan menyimpan token registry jangka panjang di GitHub Secrets.
+Dokumen ini merangkum hasil riset dan persiapan autentikasi **Trusted
+Publishing (OIDC)** untuk ketiga registry ReManim. Ketiga registry memakai
+mekanisme OIDC yang **berbeda** dan **tidak boleh dianggap sama** —
+perbedaannya dijelaskan per registry di bawah.
 
-## Release workflows
+Prinsip keamanan yang dipakai:
 
-| Workflow | Registry / output | Trigger |
-|---|---|---|
-| `.github/workflows/publish-crates.yml` | Lima crate Rust ke crates.io | Push tag `v*` atau manual |
-| `.github/workflows/publish-npm.yml` | Native binding dan package `remanim` ke npm | Push tag `v*` atau manual |
-| `.github/workflows/publish-jsr.yml` | Package TypeScript ke JSR | Push tag `v*` atau manual |
-| `.github/workflows/validate-packages.yml` | Validasi dan dry-run; tidak melakukan publish | Manual saja |
-| `.github/workflows/fonts-release.yml` | ZIP font opsional sebagai GitHub Release asset | Push tag `fonts-v*` atau manual |
+- Tidak ada token jangka panjang; OIDC menghasilkan kredensial jangka pendek.
+- Token API (bila benar-benar diperlukan, mis. publish pertama crates.io)
+  hanya dipakai di mesin lokal, **tidak pernah** masuk repo, chat, atau secrets.
+- Tidak ada publikasi sungguhan tanpa persetujuan eksplisit owner.
 
-## 1. Configure GitHub environment
+## 1. Ringkasan mekanisme per registry
 
-Buat environment bernama **`release`** di repository settings. Ketiga workflow registry memakai environment ini.
+| | crates.io | npm | JSR |
+|---|---|---|---|
+| Mekanisme OIDC | **Token exchange**: JWT OIDC GitHub ditukar token sementara 30 menit | **Langsung**: npm CLI otomatis memakai OIDC | **Langsung**: `jsr publish` otomatis memakai OIDC |
+| Action/CLI | `rust-lang/crates-io-auth-action@v1` + `cargo publish` | `npm publish` (CLI ≥ 11.5.1) | `npx jsr publish` |
+| Izin workflow | `contents: read` + `id-token: write` | `contents: read` + `id-token: write` | `contents: read` + `id-token: write` |
+| Config di registry | **Per crate**: Settings → Trusted Publishing (owner, repo, workflow filename, environment ops.) | **Per package**: npmjs.com → Settings → Trusted publishing (user, repo, workflow filename, environment ops., allowed actions) | **Link repo** di package settings jsr.io (tanpa field workflow/environment) |
+| Environment GitHub | Opsional (`release`) | Opsional (`release`) | Tidak ada konsep environment |
+| Provenance | — | Otomatis (public repo/package) | Otomatis (hanya via GitHub Actions OIDC) |
+| Publish pertama | **Wajib token API biasa** (crate harus sudah ada) | Konfigurasi **kadaluarsa 2 hari** jika publish pertama belum terjadi | Package dibuat saat publish pertama (auth browser) |
 
-Disarankan untuk mengaktifkan protection rules yang sesuai, misalnya required reviewers dan pembatasan deployment branch/tag. Pastikan tag rilis yang diizinkan memang berasal dari proses rilis resmi.
+## 2. Dokumentasi resmi yang dipakai
 
-Workflow registry meminta permission minimum berikut pada job publikasi:
+- crates.io: https://crates.io/docs/trusted-publishing ·
+  https://github.com/rust-lang/crates-io-auth-action ·
+  RFC 3691 (https://rust-lang.github.io/rfcs/3691-trusted-publishing-cratesio.html)
+- npm: https://docs.npmjs.com/trusted-publishers
+- JSR: https://jsr.io/docs/publishing · https://jsr.io/docs/trust
+- GitHub OIDC: https://docs.github.com/actions/security-for-github-actions/security-hardening-your-deployments/about-security-hardening-with-openid-connect
 
-- `contents: read`
-- `id-token: write` — diperlukan untuk memperoleh OIDC identity token.
+## 3. Workflow yang disiapkan
 
-Jangan menambahkan long-lived registry token sebagai secret untuk menggantikan OIDC.
+Semua workflow berada di `.github/workflows/` pada branch
+`chore/trusted-publishing`, memakai izin minimum dan environment `release`:
 
-## 2. Configure crates.io Trusted Publishing
+| File | Registry | Trigger | Catatan |
+|---|---|---|---|
+| `publish-crates.yml` | crates.io | tag `v*`, dispatch (default dry-run) | Token exchange via `crates-io-auth-action@v1`; publish 5 crate berurutan core → math → render → scene → cli |
+| `publish-npm.yml` | npm | tag `v*`, dispatch (default dry-run) | Build binding napi linux-x64-gnu + smoke test + `npm publish` tanpa token |
+| `publish-jsr.yml` | JSR | tag `v*`, dispatch (default dry-run) | `npx jsr publish` tanpa token |
+| `validate-packages.yml` | ketiganya | dispatch saja | Dry-run semua registry TANPA id-token / TANPA publish |
+| `fonts-release.yml` | — | tag `fonts-v*`, dispatch | Arsip opsional font (GitHub Release), **bukan** bagian package |
 
-Konfigurasikan Trusted Publishing untuk **masing-masing crate** di crates.io:
+Tag `v*` memicu ketiga workflow publish sekaligus (rilis terkoordinasi versi
+yang sama). Bila ingin publish per registry, nonaktifkan workflow lain atau
+ubah trigger tag masing-masing (mis. `crates-v*`).
+
+## 4. Konfigurasi yang harus cocok (kunci sukses OIDC)
+
+Nilai berikut harus **persis** sama antara workflow dan konfigurasi registry:
 
 - Repository owner: `Hanzet22`
-- Repository: `ReManim`
-- Workflow filename: `publish-crates.yml`
-- GitHub environment: `release`
+- Repository name: `ReManim`
+- Workflow filename: `publish-crates.yml` / `publish-npm.yml` / `publish-jsr.yml`
+  (hanya nama file, tanpa path, dengan ekstensi `.yml`)
+- Environment (crates.io & npm): `release` — workflow memakai
+  `environment: release`, maka registry juga harus mencantumkan `release`
+  pada field environment-nya.
 
-Workflow menggunakan `rust-lang/crates-io-auth-action@v1` untuk menukar GitHub OIDC token menjadi token crates.io sementara. Urutan publikasi:
+## 5. Langkah manual (sekali, oleh owner)
 
-1. `remanim-core`
-2. `remanim-math`
-3. `remanim-render`
-4. `remanim-scene`
-5. `remanim-cli`
+### 5.1 GitHub repository
+1. Settings → Environments → **New environment** → `release`.
+2. Tambahkan protection rules: *Required reviewers* = owner Anda;
+   *Deployment branches and tags* = hanya `v*`.
+3. Pastikan branch `chore/trusted-publishing` (atau branch rilis setelah
+   merge) berada di repo — workflow hanya jalan setelah file-nya ada di
+   branch/tag yang di-push.
 
-**Penting:** dependency internal yang memakai path dependency harus menyertakan versi registry yang cocok, contohnya `{ path = "../remanim-core", version = "0.1.0" }`. Versi tersebut harus sesuai dengan versi crate yang benar-benar akan dirilis.
+### 5.2 crates.io (per crate — ulangi untuk 5 crate)
+1. **Publish pertama masih butuh token API biasa** (syarat resmi: crate harus
+   sudah terbit). Buat token di crates.io → Account Settings → API Tokens,
+   lalu di mesin lokal: `cargo login <token>` (token tersimpan di
+   `~/.cargo/credentials` — jangan dimasukkan ke repo), kemudian
+   `cargo publish -p remanim-core` dst. sesuai urutan. **Token hanya lewat
+   mesin lokal.**
+2. Setelah tiap crate terbit: buka crate → **Settings → Trusted Publishing →
+   Add → GitHub** → isi: owner `Hanzet22`, repo `ReManim`, workflow
+   `publish-crates.yml`, environment `release`.
+3. Opsional (disarankan): hapus/rotasi token API setelah trusted publishing
+   terbukti jalan.
 
-Referensi: [crates.io Trusted Publishing](https://crates.io/docs/trusted-publishing), [crates-io-auth-action](https://github.com/rust-lang/crates-io-auth-action).
+### 5.3 npm
+1. Package `remanim` harus sudah ada → **publish pertama** sekali saja:
+   dari mesin lokal `npm login` lalu `npm publish` di
+   `packages/remanim-npm` (atau pakai token granular sekali pakai).
+2. npmjs.com → Packages → `remanim` → **Settings → Trusted publishing →
+   Add trusted publisher → GitHub Actions**: `Hanzet22` / `ReManim` /
+   `publish-npm.yml` / environment `release`.
+3. **Penting: publish pertama via OIDC harus sukses dalam 2 hari** sejak
+   konfigurasi dibuat, kalau tidak, konfigurasi kadaluarsa (hapus + buat lagi).
+4. Setelah terbukti: Settings → Publishing access → *"Require two-factor
+   authentication and disallow tokens"* — trusted publishing tetap bekerja.
 
-## 3. Configure npm Trusted Publishing
+### 5.4 JSR
+1. Buat scope di https://jsr.io/new (mis. `hanzet22`).
+2. **Publish pertama** dari mesin lokal: `npx jsr publish` di
+   `packages/remanim-jsr` — auth via browser (package tercipta otomatis).
+3. Buka package di jsr.io → **Settings** → masukkan `Hanzet22/ReManim`
+   → **Link**. Setelah itu `publish-jsr.yml` bisa publish tanpa token.
 
-Di pengaturan package npm `remanim`, tambahkan GitHub Actions Trusted Publisher:
+## 6. Validasi & dry-run
 
-- Organization/user: `Hanzet22`
-- Repository: `ReManim`
-- Workflow filename: `publish-npm.yml`
-- Environment: `release`
+- Lokal: `npm publish --dry-run` (packages/remanim-npm),
+  `cargo publish --dry-run --allow-dirty -p <crate>`,
+  `npx jsr publish --dry-run`.
+- CI: jalankan workflow `validate-packages.yml` (Actions → Validate packages
+  → Run workflow) — aman, tanpa id-token, tanpa publish.
+- Dry-run publish workflow manual: Actions → *Publish …* → Run workflow
+  (default `dry_run: true`).
+- **Tidak ada tag `v*` / `fonts-v*` yang dibuat sampai owner menyetujui
+  publikasi sungguhan.**
 
-Workflow menggunakan Node.js 24 (npm CLI modern dengan dukungan Trusted Publishing), tanpa `NPM_TOKEN`. Runner GitHub-hosted diperlukan. Provenance dihasilkan melalui trusted publishing sesuai dukungan npm.
+## 7. Prasyarat fase packaging (penting)
 
-Catatan packaging: workflow memasang `@napi-rs/cli@2` sementara dengan `npm install --no-save`. Dependency ini sebaiknya dipindahkan ke deklarasi development dependency package ketika packaging final distabilkan.
+Workflow mengasumsikan struktur final:
 
-Referensi: [npm Trusted Publishers](https://docs.npmjs.com/trusted-publishers).
+```
+packages/
+  remanim-rust/   # workspace 5 crate (sumber utama)
+  remanim-npm/    # binding napi -> npm
+  remanim-jsr/    # API TypeScript (+ wasm) -> JSR
+assets/fonts/     # tetap di repo, TIDAK masuk package
+```
 
-## 4. Configure JSR Trusted Publishing
+Perubahan yang wajib dilakukan pada fase packaging (belum dilakukan —
+di luar cakupan persiapan Trusted Publishing):
 
-Di [JSR package settings](https://jsr.io/), tautkan package yang akan diterbitkan ke repository:
+1. Path dependency antar crate diberi `version = "0.1.0"` (mis.
+   `remanim-core = { path = "../remanim-core", version = "0.1.0" }`),
+   selain itu `cargo publish` GAGAL di crates.io.
+2. Tambahkan `@napi-rs/cli` ke `devDependencies` packages/remanim-npm.
+3. `package.json` npm: pertahankan field `repository` (syarat provenance)
+   dan whitelist `files` tanpa `assets/`.
+4. `jsr.json`: `publish.include`/`exclude` mengecualikan `assets/`.
+5. Aset font **tidak** di-embed; konsumen memuat via path
+   (`TtfGlyphFont::from_file`), distribusi font opsional via
+   `fonts-release.yml`.
 
-- Repository: `Hanzet22/ReManim`
-- Workflow: `publish-jsr.yml`
-- Package: `@hanzet22/remanim` (pastikan scope/package sudah dibuat dan `jsr.json` mendefinisikan metadata, versi, dan exports yang benar).
+## 8. Font opsional (bukan satu paket)
 
-JSR menggunakan OIDC dari GitHub Actions; tidak diperlukan `JSR_TOKEN`. Pastikan konfigurasi include/exclude pada `jsr.json` tidak memasukkan aset font yang dirilis terpisah.
+- Koleksi `assets/fonts/` (Fontesk, SIL OFL) tetap di repo sebagai aset,
+  tidak di-bundle ke ketiga package.
+- Distribusi: GitHub Release `fonts-v*` berisi `remanim-fonts-<versi>.zip`
+  (termasuk folder `Licenses/` + `Metadata/` di dalamnya).
+- Batasan ukuran asset GitHub Release: 2 GiB per file — koleksi saat ini
+  ±1.5 GB masih aman; bila bertumbuh, pecah per abjad/keluarga.
+- Konsumen mengaktifkan font dengan menunjuk path file TTF pada API
+  (`TtfGlyphFont::from_file` di Rust; API setara di binding JS pada fase
+  packaging).
 
-Referensi: [JSR publishing](https://jsr.io/docs/publishing), [JSR trust](https://jsr.io/docs/trust).
+## 9. Hasil dry-run awal (2026-12-21, sandbox lokal)
 
-## 5. Pre-release validation
+- **Workflow YAML**: 5 file lolos validasi sintaks (PyYAML).
+- **npm** (`npm publish --dry-run`): SUKSES — tarball `reanim...` =
+  `remanim-0.1.0.tgz`, 639.9 kB, 6 file (index.js, index.d.ts, package.json,
+  README, LICENSE, `reanim.linux-x64-gnu.node`). **Tidak ada file dari
+  `assets/`** — font tidak terbawa (sesuai kebijakan opsional).
+- **crates.io** (`cargo publish --dry-run --allow-dirty -p …`):
+  - `remanim-core`: SUKSES (sampai tahap upload, dibatalkan oleh dry-run).
+  - `remanim-math`, `remanim-render`, `remanim-scene`, `remanim-cli`: GAGAL —
+    `all dependencies must have a version requirement specified when
+    publishing` → perbaikan wajib fase packaging #1 di seksi 7.
+  - Warning minor di `remanim-core`: cargo menyarankan menghapus dependency
+    `thiserror` yang tampaknya tidak terpakai — diperiksa saat fase packaging.
+- **JSR**: dry-run tertunda sampai `packages/remanim-jsr/` dibuat pada fase
+  packaging (workflow `validate-packages.yml` otomatis menjalankannya).
 
-Jalankan workflow **Validate packages (dry-run, never publish)** secara manual dari tab Actions. Workflow ini tidak meminta `id-token: write` dan tidak memiliki langkah publish sungguhan.
+## 10. Masalah yang diketahui / kendala
 
-Validasi mencakup sintaks workflow, `cargo publish --dry-run`, build/smoke-test npm bila package tersedia, dan JSR dry-run bila konfigurasi package tersedia.
-
-Workflow ini adalah pemeriksaan pra-rilis; ia tidak membuat versi registry dan tidak menggantikan konfigurasi Trusted Publisher di masing-masing registry.
-
-## 6. Publish registry packages
-
-Ketiga workflow registry mendukung dua cara:
-
-- **Manual dispatch:** input `dry_run` default `true`. Pertahankan nilai ini untuk simulasi. Publikasi sungguhan hanya jika secara eksplisit diubah menjadi `false`.
-- **Tag push `v*`:** menjalankan jalur publikasi sungguhan. Tag tersebut bukan dry-run trigger.
-
-Sebelum membuat tag publikasi, pastikan versi package/manifests konsisten, package dan dependency sudah siap dipublikasikan, konfigurasi Trusted Publisher sudah tersimpan pada registry, serta environment `release` tersedia. Publikasi registry tidak selalu dapat dibatalkan atau ditimpa dengan mudah; jangan membuat tag hanya untuk menguji workflow.
-
-Urutan workflow crates.io sudah ditetapkan berdasarkan dependency internal. npm dan JSR dipublikasikan oleh workflow masing-masing dari tag yang sama.
-
-## 7. Optional fonts GitHub Release
-
-Font tidak dimasukkan ke package crates.io, npm, atau JSR. Distribusinya terpisah sebagai ZIP dari `assets/fonts`, termasuk folder lisensi dan metadata.
-
-- Tag: `fonts-vX.Y.Z` (contoh: `fonts-v0.1.0`).
-- Manual dispatch: isi input `version` dengan nama tag/versi release yang dikehendaki.
-- Workflow membuat atau memperbarui GitHub Release dan mengunggah `remanim-fonts-<version>.zip`.
-
-Periksa ukuran arsip terhadap batas ukuran asset GitHub Release (2 GiB per file). Jika koleksi bertambah besar, pecah arsip menjadi beberapa asset.
-
-Font merupakan asset opsional. Pengguna memuat font dari path file, misalnya melalui `TtfGlyphFont::from_file` pada sisi Rust atau API path font binding JS.
-
-## Release checklist
-
-- [ ] GitHub environment `release` dibuat dan protection rules ditinjau.
-- [ ] Trusted Publisher untuk kelima crate dikonfigurasi di crates.io.
-- [ ] Trusted Publisher npm untuk `remanim` dikonfigurasi.
-- [ ] Repository `Hanzet22/ReManim` ditautkan ke package JSR.
-- [ ] Versi dan metadata package konsisten; path dependencies Rust memiliki versi registry.
-- [ ] Isi package npm/JSR mengecualikan aset font.
-- [ ] Workflow validasi pra-rilis selesai dan hasilnya ditinjau.
-- [ ] Tag `v*` hanya dibuat ketika siap melakukan publikasi registry sungguhan.
-- [ ] Tag `fonts-v*` dibuat terpisah bila font pack akan dirilis.
-
-## Security notes
-
-- Jangan commit token registry atau kredensial jangka panjang ke repository.
-- Pertahankan permission OIDC hanya pada job yang benar-benar melakukan publikasi.
-- Batasi siapa yang dapat membuat tag rilis dan mengubah workflow release.
-- Tinjau perubahan workflow sebelum merge karena push tag dapat menerbitkan package secara langsung.
+- `cargo publish` pertama per crate tetap butuh token API biasa (batasan
+  resmi crates.io — trusted publishing hanya untuk versi berikutnya).
+- Konfigurasi npm trusted publisher tidak bisa diedit setelah dibuat
+  (harus hapus + buat ulang) dan kadaluarsa dalam 2 hari tanpa publish sukses.
+- npm trusted publishing hanya untuk GitHub-hosted runner.
+- Workflow publish mengasumsikan struktur `packages/…` yang baru ada setelah
+  fase packaging selesai; sebelum itu, jalankan `validate-packages.yml`
+  untuk memantau kesiapan.
