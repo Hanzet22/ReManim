@@ -1,0 +1,63 @@
+name: Publish JSR package (@hanzet22/remanim)
+
+# Trusted Publishing (OIDC) JSR - mekanisme LANGSUNG (tanpa token):
+# `jsr publish` otomatis memakai OIDC token GitHub Actions ketika dijalankan
+# di Actions dengan izin id-token: write. Tidak ada JSR_TOKEN, tidak ada
+# konsep "environment" di JSR - konfigurasinya cukup MEM-link package ke
+# repository GitHub di pengaturan package di jsr.io.
+#
+# Konfigurasi yang HARUS cocok di sisi jsr.io:
+#   - Scope & package dibuat di https://jsr.io/new (mis. @hanzet22/remanim)
+#   - Package settings di jsr.io -> masukkan repository "Hanzet22/ReManim"
+#     -> klik "Link"
+# Provenance attestation hanya tersedia bila publish dari GitHub Actions
+# via OIDC (publish berbasis token tidak menghasilkan provenance).
+#
+# Referensi resmi:
+# - https://jsr.io/docs/publishing (bagian "Publishing from GitHub Actions")
+# - https://jsr.io/docs/trust
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run only (tidak benar-benar publish)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish TypeScript package to JSR
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      # jsr.json berisi name/version/exports + publish.include/exclude
+      # (fase packaging: pastikan assets/fonts TIDAK masuk include).
+      - name: Publish to JSR (OIDC, no token)
+        working-directory: packages/remanim-jsr
+        env:
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            npx --yes jsr@latest publish --dry-run
+          else
+            npx --yes jsr@latest publish
+          fi
