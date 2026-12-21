@@ -36,13 +36,15 @@ Prinsip keamanan yang dipakai:
 ## 3. Workflow yang disiapkan
 
 Semua workflow berada di `.github/workflows/` pada branch
-`chore/trusted-publishing`, memakai izin minimum dan environment `release`:
+`chore/trusted-publishing` dan memakai izin minimum. Environment `release`
+hanya dipakai oleh workflow crates.io dan npm; JSR tidak memakai environment,
+validator tidak memiliki izin OIDC, dan workflow font memakai izin release GitHub:
 
 | File | Registry | Trigger | Catatan |
 |---|---|---|---|
-| `publish-crates.yml` | crates.io | tag `v*`, dispatch (default dry-run) | Token exchange via `crates-io-auth-action@v1`; publish 5 crate berurutan core → math → render → scene → cli |
-| `publish-npm.yml` | npm | tag `v*`, dispatch (default dry-run) | Build binding napi linux-x64-gnu + smoke test + `npm publish` tanpa token |
-| `publish-jsr.yml` | JSR | tag `v*`, dispatch (default dry-run) | `npx jsr publish` tanpa token |
+| `publish-crates.yml` | crates.io | tag `v*`, dispatch (default dry-run) | Token exchange via `crates-io-auth-action@v1`; auth step dilewati saat dry-run; publish 5 crate berurutan core → math → render → scene → cli |
+| `publish-npm.yml` | npm | tag `v*`, dispatch (default dry-run) | Preflight package; build binding napi linux-x64-gnu + smoke test + `npm publish` tanpa token; OIDC hanya dipakai oleh publish sungguhan |
+| `publish-jsr.yml` | JSR | tag `v*`, dispatch (default dry-run) | Preflight `jsr.json`; `npx jsr publish` tanpa token; OIDC hanya dipakai oleh publish sungguhan |
 | `validate-packages.yml` | ketiganya | dispatch saja | Dry-run semua registry TANPA id-token / TANPA publish |
 | `fonts-release.yml` | — | tag `fonts-v*`, dispatch | Arsip opsional font (GitHub Release), **bukan** bagian package |
 
@@ -110,7 +112,9 @@ Nilai berikut harus **persis** sama antara workflow dan konfigurasi registry:
   `cargo publish --dry-run --allow-dirty -p <crate>`,
   `npx jsr publish --dry-run`.
 - CI: jalankan workflow `validate-packages.yml` (Actions → Validate packages
-  → Run workflow) — aman, tanpa id-token, tanpa publish.
+  → Run workflow) — aman, tanpa id-token, tanpa publish. Workflow memvalidasi
+  YAML, melakukan dry-run Rust, dan melewati npm/JSR bila direktori package
+  belum tersedia.
 - Dry-run publish workflow manual: Actions → *Publish …* → Run workflow
   (default `dry_run: true`).
 - **Tidak ada tag `v*` / `fonts-v*` yang dibuat sampai owner menyetujui
