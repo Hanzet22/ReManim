@@ -1,9 +1,11 @@
 # @hanzet22/remanim
-Portable TypeScript geometry helpers for ReManim v1.0.0.
+
+Dependency-free TypeScript geometry and animation primitives for ReManim. See the repository [API overview](https://github.com/Hanzet22/ReManim#javascript-api-scope).
+
 ```ts
-import { version, lineLength, circleCurveCount } from "@hanzet22/remanim";
-console.log(version());
-console.log(lineLength(0, 0, 0, 3, 4, 0));
-console.log(circleCurveCount(1));
+import { cubicBezierPoint, smooth, wiggle } from "@hanzet22/remanim";
+const point = cubicBezierPoint({p0:[0,0,0],p1:[1,0,0],p2:[1,1,0],p3:[2,1,0]}, 0.5);
+console.log(point, smooth(0.5), wiggle(0.25, 2));
 ```
-This initial JSR surface mirrors the small geometry API in the native Node.js binding. It is TypeScript, not wasm-bindgen, and does not expose the full Rust scene, math, or renderer APIs.
+
+The JSR surface does not currently include Rust scene orchestration, MathText, raster rendering, or video encoding.
