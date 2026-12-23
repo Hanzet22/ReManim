@@ -3,8 +3,7 @@
 //! XML tokenizer ditulis tangan (tanpa dependency) supaya crate tetap
 //! ringan dan aman untuk build WASM. Element yang didukung:
 //! `math mrow mi mn mo mtext ms mfrac msqrt msub msup msubsup mspace
-//! mstyle mpadded semantics` + `mroot mover munder mtable mtr mtd
-//! mphantom maction` + `mathvariant`.
+//! mstyle mpadded semantics`.
 
 use crate::error::MathError;
 use crate::node::{classify, MathNode, SymbolClass};
@@ -78,18 +77,17 @@ fn parse_xml(src: &str) -> Result<XmlElem, MathError> {
     let mut stack: Vec<(XmlElem, usize)> = Vec::new(); // (elem belum selesai, posisi mulai children)
     let mut roots: Vec<XmlElem> = Vec::new();
 
-    let flush_text = |text: &mut String,
-                      stack: &mut Vec<(XmlElem, usize)>,
-                      _roots: &mut Vec<XmlElem>| {
-        let t = text.trim();
-        if !t.is_empty() {
-            let node = XmlNode::Text(decode_entities(t));
-            if let Some((elem, _)) = stack.last_mut() {
-                elem.children.push(node);
+    let flush_text =
+        |text: &mut String, stack: &mut Vec<(XmlElem, usize)>, _roots: &mut Vec<XmlElem>| {
+            let t = text.trim();
+            if !t.is_empty() {
+                let node = XmlNode::Text(decode_entities(t));
+                if let Some((elem, _)) = stack.last_mut() {
+                    elem.children.push(node);
+                }
             }
-        }
-        text.clear();
-    };
+            text.clear();
+        };
 
     let mut text = String::new();
     while i < chars.len() {
