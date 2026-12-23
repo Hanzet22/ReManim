@@ -64,7 +64,13 @@ impl RenderedMath {
 
         for elem in &self.layout.elems {
             match elem {
-                LayoutElem::Glyph { ch, x, y, size, italic } => {
+                LayoutElem::Glyph {
+                    ch,
+                    x,
+                    y,
+                    size,
+                    italic,
+                } => {
                     let shear = if *italic {
                         ITALIC_SHEAR_DEG.to_radians().tan()
                     } else {
@@ -103,8 +109,7 @@ impl RenderedMath {
             let mut v = VMobject::new();
             v.set_from_curves(stroke_curves);
             v.stroke_color = color;
-            v.stroke_width =
-                (0.05 * fs * RADIAL_SCALE_PX).clamp(1.5, 8.0);
+            v.stroke_width = (0.05 * fs * RADIAL_SCALE_PX).clamp(1.5, 8.0);
             v.fill_opacity = 0.0;
             out.push(v);
         }
@@ -118,7 +123,13 @@ impl RenderedMath {
         let mut out = Vec::new();
         for elem in &self.layout.elems {
             match elem {
-                LayoutElem::Glyph { ch, x, y, size, italic } => {
+                LayoutElem::Glyph {
+                    ch,
+                    x,
+                    y,
+                    size,
+                    italic,
+                } => {
                     let shear = if *italic {
                         ITALIC_SHEAR_DEG.to_radians().tan()
                     } else {
@@ -194,7 +205,12 @@ fn map_curve(c: CubicBezier, glyph_size: f32, dx: f32, dy: f32, shear: f32) -> C
         let x = p.x + shear * p.y;
         Point3D::new(x * s + dx, p.y * s + dy, 0.0)
     };
-    CubicBezier { p0: t(c.p0), p1: t(c.p1), p2: t(c.p2), p3: t(c.p3) }
+    CubicBezier {
+        p0: t(c.p0),
+        p1: t(c.p1),
+        p2: t(c.p2),
+        p3: t(c.p3),
+    }
 }
 
 /// Kurung tinggi parameteris sebagai kurva cubic tunggal (stroke).
@@ -264,7 +280,10 @@ impl ReMathRenderer {
     }
 
     pub fn new(font: Arc<dyn GlyphFont>) -> Self {
-        Self { font, font_size: DEFAULT_FONT_SIZE }
+        Self {
+            font,
+            font_size: DEFAULT_FONT_SIZE,
+        }
     }
 
     /// Atur ukuran em (unit scene).
@@ -277,10 +296,12 @@ impl ReMathRenderer {
 impl MathTextRenderer for ReMathRenderer {
     fn render(&self, source: &MathSource) -> Result<RenderedMath, MathError> {
         let node = match source {
-            MathSource::Latex(src) => crate::latex::parse(src)
-                .map_err(MathError::LatexCompile)?,
-            MathSource::Katex(src) => crate::latex::parse(src)
-                .map_err(MathError::Katex)?,
+            MathSource::Latex(src) => {
+                crate::latex::parse(src).map_err(|e| MathError::LatexCompile(e.to_string()))?
+            }
+            MathSource::Katex(src) => {
+                crate::katex::parse(src).map_err(|e| MathError::Katex(e.to_string()))?
+            }
             MathSource::MathML(src) => crate::mathml::parse(src)?,
         };
         let layout = crate::layout::layout(&node, &*self.font, self.font_size);
@@ -310,7 +331,10 @@ mod tests {
         let vms = m.to_vmobjects(Rgba::WHITE);
         assert!(!vms.is_empty());
         let total_curves: usize = vms.iter().map(|v| v.num_curves()).sum();
-        assert!(total_curves >= 3, "3 glyph -> minimal 3 kurva, dapat {total_curves}");
+        assert!(
+            total_curves >= 3,
+            "3 glyph -> minimal 3 kurva, dapat {total_curves}"
+        );
     }
 
     #[test]
@@ -428,6 +452,9 @@ mod tests {
                 max_dx = max_dx.max(sx_top / n_top as f32 - sx_bot / n_bot as f32);
             }
         }
-        assert!(max_dx > 0.0, "glyph italic harus miring ke kanan (dx={max_dx})");
+        assert!(
+            max_dx > 0.0,
+            "glyph italic harus miring ke kanan (dx={max_dx})"
+        );
     }
 }
