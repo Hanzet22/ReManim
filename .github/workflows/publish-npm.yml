@@ -2,7 +2,7 @@ name: Stage npm package (@hg-base-org/remanim)
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '[0-9]*']
   workflow_dispatch:
 
 permissions:
@@ -50,7 +50,7 @@ jobs:
       - name: Upload npm tarball
         uses: actions/upload-artifact@v4
         with:
-          name: remanim-npm-1.0.1
+          name: remanim-npm-1.0.2
           path: packages/remanim-npm/*.tgz
           if-no-files-found: error
           retention-days: 14
