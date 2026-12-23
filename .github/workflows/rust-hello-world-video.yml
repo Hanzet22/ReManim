@@ -1,0 +1,60 @@
+name: Rust Hello World video
+on:
+  pull_request:
+    paths:
+      - 'crates/remanim-cli/tests/hello_world.rs'
+      - '.github/workflows/rust-hello-world-video.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/remanim-cli/tests/hello_world.rs'
+      - '.github/workflows/rust-hello-world-video.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  render-hello-world:
+    name: Render Hello World and encode MP4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Render 90 Rust-generated PNG frames
+        run: cargo test -p remanim-cli --test hello_world -- --nocapture
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+      - name: Encode 3-second H.264 MP4
+        run: |
+          set -euo pipefail
+          mkdir -p target/video
+          ffmpeg -hide_banner -loglevel error -y \
+            -framerate 30 -start_number 0 \
+            -i target/hello-world-remanim/frame-%03d.png \
+            -frames:v 90 -c:v libx264 -preset veryfast -crf 18 \
+            -pix_fmt yuv420p -movflags +faststart \
+            target/video/hello-world-this-is-remanim.mp4
+          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 target/video/hello-world-this-is-remanim.mp4)"
+          echo "MP4 duration: ${duration}s"
+          awk -v d="$duration" 'BEGIN { if (d < 2.95 || d > 3.05) exit 1 }'
+          test -s target/video/hello-world-this-is-remanim.mp4
+      - name: Upload MP4 artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: remanim-hello-world-3s-mp4
+          path: target/video/hello-world-this-is-remanim.mp4
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload PNG frames
+        uses: actions/upload-artifact@v6
+        with:
+          name: remanim-hello-world-3s-frames
+          path: target/hello-world-remanim/*.png
+          if-no-files-found: error
+          retention-days: 14
