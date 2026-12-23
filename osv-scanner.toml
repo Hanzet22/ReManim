@@ -1,0 +1,12 @@
+# Time-boxed exception for one informational RustSec advisory.
+#
+# RUSTSEC-2026-0192 classifies ttf-parser as unmaintained (INFO); it does not
+# describe a known exploitable vulnerability and currently has no patched
+# upstream release. ReManim uses it transitively through owned_ttf_parser for
+# TrueType glyph outlines. Reassess migration to a maintained parser before
+# this exception expires. Do not add broad package or severity suppressions.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+effectiveUntil = 2027-03-31
+reason = "Time-boxed exception for an informational unmaintained-dependency advisory; no patched upstream release exists. Reassess the font parser dependency and migrate to a maintained alternative before expiry."
