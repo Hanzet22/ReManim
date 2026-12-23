@@ -14,4 +14,17 @@ module.exports = {
   rushInto: native.rushInto,
   rushFrom: native.rushFrom,
   wiggle: native.wiggle,
+  // v1.0.2 — timing, kamera 3D, struktur math
+  thereAndBackWithPause: native.thereAndBackWithPause,
+  laggedStartTimes: native.laggedStartTimes,
+  cameraProject: native.cameraProject,
+  cameraDepth: native.cameraDepth,
+  surfaceQuadCount: native.surfaceQuadCount,
+  sphereQuadCount: native.sphereQuadCount,
+  torusQuadCount: native.torusQuadCount,
+  cubeFaceCount: native.cubeFaceCount,
+  alignCurveCount: native.alignCurveCount,
+  latexGlyphCount: native.latexGlyphCount,
+  mathmlGlyphCount: native.mathmlGlyphCount,
+  latexMatrixInfo: native.latexMatrixInfo,
 };
