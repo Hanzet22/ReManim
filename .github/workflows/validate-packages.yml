@@ -64,7 +64,7 @@ jobs:
         working-directory: packages/remanim-npm
         run: |
           npm test
-          npm publish --dry-run --access public
+          npm pack --dry-run --json
   jsr-validate:
     runs-on: ubuntu-latest
     steps:
