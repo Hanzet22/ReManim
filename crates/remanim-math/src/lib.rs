@@ -19,7 +19,10 @@
 //! ```
 
 pub mod error;
+pub mod external;
+pub mod font;
 pub mod glyphfont;
+pub mod katex;
 pub mod latex;
 pub mod layout;
 pub mod mathml;
@@ -29,11 +32,13 @@ pub mod pipeline;
 pub mod text;
 
 pub use error::MathError;
+pub use external::ExternalLatex;
+pub use font::{resolve_font_path, FontManager, FontSpec, Slant, Weight};
 pub use glyphfont::{BuiltinStrokeFont, GlyphFont, MathFont, TtfGlyphFont};
+pub use katex::{KaTeXError, KaTeXErrorKind, KaTeXWarning};
+pub use latex::{LatexError, KNOWN_COMMANDS};
 pub use layout::{Layout, LayoutElem};
-pub use node::{MathNode, SymbolClass};
-pub use pipeline::{
-    MathSource, MathTextRenderer, ReMathRenderer, RenderedMath, DEFAULT_FONT_SIZE,
-};
 pub use mathtex::{tex, tex_family, MathTex};
+pub use node::{MathNode, MatrixDelim, SymbolClass};
+pub use pipeline::{MathSource, MathTextRenderer, ReMathRenderer, RenderedMath, DEFAULT_FONT_SIZE};
 pub use text::{TextLayout, TextRenderer, DEFAULT_TEXT_SIZE};
