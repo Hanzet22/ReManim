@@ -22,6 +22,11 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+          cache: true
       # The package is linked to Hanzet22/ReManim in JSR.
       # GitHub Actions uses OIDC; no JSR_TOKEN secret is needed.
       - name: Run JSR API tests
