@@ -1,0 +1,63 @@
+name: Rust MP4 render demo
+on:
+  pull_request:
+    paths:
+      - 'crates/remanim-cli/tests/rectangle_to_circle.rs'
+      - '.github/workflows/rust-mp4-render.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/remanim-cli/tests/rectangle_to_circle.rs'
+      - '.github/workflows/rust-mp4-render.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  render-mp4:
+    name: Render 3-second morph and encode MP4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Render and verify 91 PNG frames
+        run: cargo test -p remanim-cli --test rectangle_to_circle -- --nocapture
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+          ffmpeg -version | head -n 1
+      - name: Encode MP4 (3 seconds, 30 FPS)
+        run: |
+          set -euo pipefail
+          mkdir -p target/video
+          ffmpeg -hide_banner -loglevel error -y \
+            -framerate 30 \
+            -start_number 0 \
+            -i target/morph-rectangle-to-circle/frame-%03d.png \
+            -frames:v 90 \
+            -c:v libx264 -preset veryfast -crf 18 \
+            -pix_fmt yuv420p -movflags +faststart \
+            target/video/remanim-rectangle-to-circle-3s.mp4
+          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 target/video/remanim-rectangle-to-circle-3s.mp4)"
+          echo "MP4 duration: ${duration}s"
+          awk -v d="$duration" 'BEGIN { if (d < 2.95 || d > 3.05) exit 1 }'
+          test -s target/video/remanim-rectangle-to-circle-3s.mp4
+      - name: Upload MP4 artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: remanim-rectangle-to-circle-3s-mp4
+          path: target/video/remanim-rectangle-to-circle-3s.mp4
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload PNG source frames
+        uses: actions/upload-artifact@v6
+        with:
+          name: remanim-rectangle-to-circle-3s-frames
+          path: target/morph-rectangle-to-circle/*.png
+          if-no-files-found: error
+          retention-days: 14
