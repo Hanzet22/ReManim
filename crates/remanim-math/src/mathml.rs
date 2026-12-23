@@ -77,16 +77,17 @@ fn parse_xml(src: &str) -> Result<XmlElem, MathError> {
     let mut stack: Vec<(XmlElem, usize)> = Vec::new(); // (elem belum selesai, posisi mulai children)
     let mut roots: Vec<XmlElem> = Vec::new();
 
-    let flush_text = |text: &mut String, stack: &mut Vec<(XmlElem, usize)>, _roots: &mut Vec<XmlElem>| {
-        let t = text.trim();
-        if !t.is_empty() {
-            let node = XmlNode::Text(decode_entities(t));
-            if let Some((elem, _)) = stack.last_mut() {
-                elem.children.push(node);
+    let flush_text =
+        |text: &mut String, stack: &mut Vec<(XmlElem, usize)>, _roots: &mut Vec<XmlElem>| {
+            let t = text.trim();
+            if !t.is_empty() {
+                let node = XmlNode::Text(decode_entities(t));
+                if let Some((elem, _)) = stack.last_mut() {
+                    elem.children.push(node);
+                }
             }
-        }
-        text.clear();
-    };
+            text.clear();
+        };
 
     let mut text = String::new();
     while i < chars.len() {
@@ -108,7 +109,9 @@ fn parse_xml(src: &str) -> Result<XmlElem, MathError> {
                 j += 1;
             }
             if j >= chars.len() {
-                return Err(MathError::MathMLParse("tag tidak ditutup dengan '>'".into()));
+                return Err(MathError::MathMLParse(
+                    "tag tidak ditutup dengan '>'".into(),
+                ));
             }
             let tag_src: String = chars[i + 1..j].iter().collect();
             i = j + 1;
@@ -167,7 +170,11 @@ fn parse_xml(src: &str) -> Result<XmlElem, MathError> {
 fn parse_tag(src: &str) -> Result<XmlElem, MathError> {
     let mut parts = src.splitn(2, char::is_whitespace);
     let tag = parts.next().unwrap_or("").to_string();
-    let mut elem = XmlElem { tag: tag.clone(), attrs: Vec::new(), children: Vec::new() };
+    let mut elem = XmlElem {
+        tag: tag.clone(),
+        attrs: Vec::new(),
+        children: Vec::new(),
+    };
     if let Some(rest) = parts.next() {
         let rest: Vec<char> = rest.chars().collect();
         let mut i = 0;
@@ -203,7 +210,10 @@ fn parse_tag(src: &str) -> Result<XmlElem, MathError> {
 
 impl XmlElem {
     fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 
     fn child_elems(&self) -> Vec<&XmlElem> {
@@ -260,15 +270,29 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
             if text.is_empty() {
                 return Ok(MathNode::Space(0.0));
             }
+            // mathvariant="normal" memaksa upright (class Other)
+            let forced_normal = e
+                .attr("mathvariant")
+                .map(|v| v == "normal")
+                .unwrap_or(false);
             let class = match e.tag.as_str() {
-                "mi" => SymbolClass::Letter,
+                "mi" => {
+                    if forced_normal {
+                        SymbolClass::Other
+                    } else {
+                        SymbolClass::Letter
+                    }
+                }
                 "mn" => SymbolClass::Digit,
                 "mo" => classify(text.chars().next().unwrap_or(' ')),
                 _ => SymbolClass::Other,
             };
             let chars: Vec<char> = text.chars().collect();
             if chars.len() == 1 {
-                Ok(MathNode::Symbol { ch: chars[0], class })
+                Ok(MathNode::Symbol {
+                    ch: chars[0],
+                    class,
+                })
             } else {
                 // multi-char: tiap char jadi symbol dengan class sama
                 Ok(MathNode::Row(
@@ -294,7 +318,78 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
             for c in e.child_elems() {
                 nodes.push(elem_to_node(c)?);
             }
-            Ok(MathNode::Sqrt { body: Box::new(MathNode::Row(nodes)) })
+            Ok(MathNode::Sqrt {
+                body: Box::new(MathNode::Row(nodes)),
+            })
+        }
+        "mroot" => {
+            let kids = e.child_elems();
+            if kids.len() < 2 {
+                return Err(MathError::MathMLParse("mroot butuh 2 anak".into()));
+            }
+            Ok(MathNode::Root {
+                body: Box::new(elem_to_node(kids[0])?),
+                index: Box::new(elem_to_node(kids[1])?),
+            })
+        }
+        "mover" | "munder" => {
+            // accent di atas (mover) — munder di-approximate sama
+            // (documented partial: underrscript digambar di atas).
+            let kids = e.child_elems();
+            if kids.len() < 2 {
+                return Err(MathError::MathMLParse(format!("{} butuh 2 anak", e.tag)));
+            }
+            let base = elem_to_node(kids[0])?;
+            let mark_text = kids[1].text();
+            let mark = mark_text.chars().next().unwrap_or('^');
+            Ok(MathNode::Over {
+                base: Box::new(base),
+                mark,
+            })
+        }
+        "mtable" => {
+            // mtable -> Matrix tanpa delimiter; mtr = baris, mtd = cell
+            let mut rows = Vec::new();
+            for tr in e.child_elems() {
+                if tr.tag == "mtr" {
+                    let mut cells = Vec::new();
+                    for td in tr.child_elems() {
+                        let cell = if td.tag == "mtd" {
+                            let mut inner = Vec::new();
+                            for c in td.child_elems() {
+                                inner.push(elem_to_node(c)?);
+                            }
+                            MathNode::Row(inner)
+                        } else {
+                            elem_to_node(td)?
+                        };
+                        cells.push(cell);
+                    }
+                    if !cells.is_empty() {
+                        rows.push(cells);
+                    }
+                }
+            }
+            if rows.is_empty() {
+                return Err(MathError::MathMLParse("mtable tanpa mtr".into()));
+            }
+            Ok(MathNode::Matrix {
+                rows,
+                delim: crate::node::MatrixDelim::None,
+            })
+        }
+        "mphantom" => {
+            // approximasi lebar konten: 0.5em per karakter
+            let n = e.text().chars().count().max(1) as f32;
+            Ok(MathNode::Space(0.5 * n))
+        }
+        "maction" => {
+            // padanan KaTeX/Manim: ambil cabang aktif pertama
+            let kids = e.child_elems();
+            if kids.is_empty() {
+                return Ok(MathNode::Space(0.0));
+            }
+            elem_to_node(kids[0])
         }
         "msub" => two_children(e, |base, sub| MathNode::Sub { base, sub }),
         "msup" => two_children(e, |base, sup| MathNode::Sup { base, sup }),
@@ -331,12 +426,12 @@ fn two_children(
 ) -> Result<MathNode, MathError> {
     let kids = e.child_elems();
     if kids.len() < 2 {
-        return Err(MathError::MathMLParse(format!(
-            "{} butuh 2 anak",
-            e.tag
-        )));
+        return Err(MathError::MathMLParse(format!("{} butuh 2 anak", e.tag)));
     }
-    Ok(f(Box::new(elem_to_node(kids[0])?), Box::new(elem_to_node(kids[1])?)))
+    Ok(f(
+        Box::new(elem_to_node(kids[0])?),
+        Box::new(elem_to_node(kids[1])?),
+    ))
 }
 
 /// "0.5em", "1ex", "2px" -> em (approx: 1ex=0.5em, 1px=0.01em).
@@ -365,8 +460,20 @@ mod tests {
         match n {
             MathNode::Row(items) => {
                 assert_eq!(items.len(), 3);
-                assert_eq!(items[0], MathNode::Symbol { ch: 'a', class: SymbolClass::Letter });
-                assert_eq!(items[2], MathNode::Symbol { ch: '1', class: SymbolClass::Digit });
+                assert_eq!(
+                    items[0],
+                    MathNode::Symbol {
+                        ch: 'a',
+                        class: SymbolClass::Letter
+                    }
+                );
+                assert_eq!(
+                    items[2],
+                    MathNode::Symbol {
+                        ch: '1',
+                        class: SymbolClass::Digit
+                    }
+                );
             }
             _ => panic!("harus Row"),
         }
@@ -374,10 +481,8 @@ mod tests {
 
     #[test]
     fn frac_and_sqrt() {
-        let n = parse(
-            "<math><mfrac><mn>1</mn><mn>2</mn></mfrac><msqrt><mi>x</mi></msqrt></math>",
-        )
-        .unwrap();
+        let n = parse("<math><mfrac><mn>1</mn><mn>2</mn></mfrac><msqrt><mi>x</mi></msqrt></math>")
+            .unwrap();
         match n {
             MathNode::Row(items) => {
                 assert!(matches!(items[0], MathNode::Frac { .. }));
@@ -389,10 +494,8 @@ mod tests {
 
     #[test]
     fn nested_frac() {
-        let n = parse(
-            "<math><mfrac><mfrac><mn>1</mn><mn>2</mn></mfrac><mn>3</mn></mfrac></math>",
-        )
-        .unwrap();
+        let n = parse("<math><mfrac><mfrac><mn>1</mn><mn>2</mn></mfrac><mn>3</mn></mfrac></math>")
+            .unwrap();
         match n {
             MathNode::Row(items) => match &items[0] {
                 MathNode::Frac { num, den } => {
@@ -410,7 +513,13 @@ mod tests {
         let n = parse("<math><mo>&lt;</mo><mn>3</mn></math>").unwrap();
         match n {
             MathNode::Row(items) => {
-                assert_eq!(items[0], MathNode::Symbol { ch: '<', class: SymbolClass::Relation });
+                assert_eq!(
+                    items[0],
+                    MathNode::Symbol {
+                        ch: '<',
+                        class: SymbolClass::Relation
+                    }
+                );
             }
             _ => panic!("harus Row"),
         }
@@ -418,14 +527,92 @@ mod tests {
 
     #[test]
     fn xml_attrs_and_selfclosing() {
-        let n = parse(
-            "<math><mspace width=\"0.5em\"/><mi>x</mi></math>",
-        )
-        .unwrap();
+        let n = parse("<math><mspace width=\"0.5em\"/><mi>x</mi></math>").unwrap();
         match n {
             MathNode::Row(items) => {
                 assert_eq!(items[0], MathNode::Space(0.5));
             }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mtable_becomes_matrix() {
+        let n = parse(
+            "<math><mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr>
+             <mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable></math>",
+        )
+        .unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Matrix { rows, delim } => {
+                    assert_eq!(rows.len(), 2);
+                    assert_eq!(rows[0].len(), 2);
+                    assert_eq!(*delim, crate::node::MatrixDelim::None);
+                }
+                other => panic!("harus Matrix, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mroot_and_mover() {
+        let n = parse("<math><mroot><mi>x</mi><mn>3</mn></mroot></math>").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Root { .. }));
+            }
+            _ => panic!("harus Row"),
+        }
+        let n2 = parse("<math><mover><mi>x</mi><mo>^</mo></mover></math>").unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Over { mark, .. } => assert_eq!(*mark, '^'),
+                other => panic!("harus Over, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mathvariant_normal_forces_upright() {
+        let n = parse("<math><mi mathvariant=\"normal\">x</mi></math>").unwrap();
+        match n {
+            MathNode::Row(items) => assert_eq!(
+                items[0],
+                MathNode::Symbol {
+                    ch: 'x',
+                    class: SymbolClass::Other
+                }
+            ),
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mphantom_becomes_space() {
+        let n = parse("<math><mphantom>abc</mphantom></math>").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Space(w) if w > 0.0));
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn maction_takes_first_branch() {
+        let n = parse("<math><maction actiontype=\"toggle\"><mi>a</mi><mi>b</mi></maction></math>")
+            .unwrap();
+        match n {
+            MathNode::Row(items) => assert_eq!(
+                items[0],
+                MathNode::Symbol {
+                    ch: 'a',
+                    class: SymbolClass::Letter
+                }
+            ),
             _ => panic!("harus Row"),
         }
     }

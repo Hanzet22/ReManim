@@ -48,14 +48,22 @@ struct OutlineCollector {
 #[derive(Debug, Clone, Copy)]
 enum OutSeg {
     Line(Point3D),
-    Quad { ctrl: Point3D, to: Point3D },
-    Cubic { c1: Point3D, c2: Point3D, to: Point3D },
+    Quad {
+        ctrl: Point3D,
+        to: Point3D,
+    },
+    Cubic {
+        c1: Point3D,
+        c2: Point3D,
+        to: Point3D,
+    },
 }
 
 impl ttp::OutlineBuilder for OutlineCollector {
     fn move_to(&mut self, x: f32, y: f32) {
         if !self.current.is_empty() {
-            self.subpaths.push((self.move_pt, std::mem::take(&mut self.current)));
+            self.subpaths
+                .push((self.move_pt, std::mem::take(&mut self.current)));
         }
         self.move_pt = Point3D::new(x, y, 0.0);
         self.last = self.move_pt;
@@ -69,7 +77,10 @@ impl ttp::OutlineBuilder for OutlineCollector {
 
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
         let to = Point3D::new(x, y, 0.0);
-        self.current.push(OutSeg::Quad { ctrl: Point3D::new(x1, y1, 0.0), to });
+        self.current.push(OutSeg::Quad {
+            ctrl: Point3D::new(x1, y1, 0.0),
+            to,
+        });
         self.last = to;
     }
 
@@ -88,7 +99,8 @@ impl ttp::OutlineBuilder for OutlineCollector {
             self.current.push(OutSeg::Line(self.move_pt));
         }
         if !self.current.is_empty() {
-            self.subpaths.push((self.move_pt, std::mem::take(&mut self.current)));
+            self.subpaths
+                .push((self.move_pt, std::mem::take(&mut self.current)));
         }
         self.last = self.move_pt;
     }
@@ -136,11 +148,17 @@ impl TtfGlyphFont {
             move_pt: Point3D::ZERO,
             last: Point3D::ZERO,
         };
-        if self.face.as_face_ref().outline_glyph(gid, &mut col).is_none() {
+        if self
+            .face
+            .as_face_ref()
+            .outline_glyph(gid, &mut col)
+            .is_none()
+        {
             return Vec::new();
         }
         if !col.current.is_empty() {
-            col.subpaths.push((col.move_pt, std::mem::take(&mut col.current)));
+            col.subpaths
+                .push((col.move_pt, std::mem::take(&mut col.current)));
         }
 
         let s = 1.0 / self.upem;
@@ -159,14 +177,24 @@ impl TtfGlyphFont {
                         let ctrl = ctrl * s;
                         let c1 = prev + (ctrl - prev) * (2.0 / 3.0);
                         let c2 = to + (ctrl - to) * (2.0 / 3.0);
-                        curves.push(CubicBezier { p0: prev, p1: c1, p2: c2, p3: to });
+                        curves.push(CubicBezier {
+                            p0: prev,
+                            p1: c1,
+                            p2: c2,
+                            p3: to,
+                        });
                         prev = to;
                     }
                     OutSeg::Cubic { c1, c2, to } => {
                         let to = to * s;
                         let c1 = c1 * s;
                         let c2 = c2 * s;
-                        curves.push(CubicBezier { p0: prev, p1: c1, p2: c2, p3: to });
+                        curves.push(CubicBezier {
+                            p0: prev,
+                            p1: c1,
+                            p2: c2,
+                            p3: to,
+                        });
                         prev = to;
                     }
                 }
@@ -187,7 +215,10 @@ fn straight(a: Point3D, b: Point3D) -> CubicBezier {
 
 impl GlyphFont for TtfGlyphFont {
     fn advance(&self, ch: char) -> f32 {
-        match self.glyph_id(ch).and_then(|gid| self.face.as_face_ref().glyph_hor_advance(gid)) {
+        match self
+            .glyph_id(ch)
+            .and_then(|gid| self.face.as_face_ref().glyph_hor_advance(gid))
+        {
             Some(adv) => adv as f32 / self.upem,
             None => 0.0,
         }
@@ -303,13 +334,27 @@ fn builtin_curves(ch: char) -> Vec<CubicBezier> {
         '0'..='9' => {
             let s = digit_segments(ch as u32 - '0' as u32);
             let (l, r, t, m, b) = (0.08, 0.44, 0.66, 0.33, 0.0);
-            if s[0] { out.push(hline(t, l + 0.04, r - 0.04)); }
-            if s[1] { out.push(vline(r, m + 0.03, t - 0.04)); }
-            if s[2] { out.push(vline(r, b + 0.04, m - 0.03)); }
-            if s[3] { out.push(hline(b, l + 0.04, r - 0.04)); }
-            if s[4] { out.push(vline(l, b + 0.04, m - 0.03)); }
-            if s[5] { out.push(vline(l, m + 0.03, t - 0.04)); }
-            if s[6] { out.push(hline(m, l + 0.04, r - 0.04)); }
+            if s[0] {
+                out.push(hline(t, l + 0.04, r - 0.04));
+            }
+            if s[1] {
+                out.push(vline(r, m + 0.03, t - 0.04));
+            }
+            if s[2] {
+                out.push(vline(r, b + 0.04, m - 0.03));
+            }
+            if s[3] {
+                out.push(hline(b, l + 0.04, r - 0.04));
+            }
+            if s[4] {
+                out.push(vline(l, b + 0.04, m - 0.03));
+            }
+            if s[5] {
+                out.push(vline(l, m + 0.03, t - 0.04));
+            }
+            if s[6] {
+                out.push(hline(m, l + 0.04, r - 0.04));
+            }
         }
         '+' => {
             out.push(hline(0.34, 0.10, 0.52));
@@ -444,6 +489,33 @@ fn builtin_curves(ch: char) -> Vec<CubicBezier> {
             out.push(seg((0.10, 0.34), (0.20, 0.44)));
             out.push(seg((0.10, 0.34), (0.20, 0.24)));
         }
+        // --- accent marks (untuk \hat \tilde \bar \dot \ddot \vec) ---
+        '^' => {
+            out.push(seg((0.12, 0.10), (0.31, 0.34)));
+            out.push(seg((0.31, 0.34), (0.50, 0.10)));
+        }
+        '~' => {
+            let p0 = Point3D::new(0.10, 0.16, 0.0);
+            let p3 = Point3D::new(0.52, 0.26, 0.0);
+            out.push(CubicBezier {
+                p0,
+                p1: Point3D::new(0.20, 0.36, 0.0),
+                p2: Point3D::new(0.42, 0.06, 0.0),
+                p3,
+            });
+        }
+        '_' => out.push(hline(0.06, 0.10, 0.52)),
+        '\u{0304}' => out.push(hline(0.34, 0.14, 0.50)), // macron
+        '\u{0307}' => out.extend(dot_curves(0.31, 0.60, 0.05)), // dot above
+        '\u{0308}' => {
+            out.extend(dot_curves(0.22, 0.60, 0.045)); // dieresis
+            out.extend(dot_curves(0.42, 0.60, 0.045));
+        }
+        '\u{20D7}' => {
+            out.push(hline(0.62, 0.06, 0.44)); // combining right arrow
+            out.push(seg((0.44, 0.62), (0.36, 0.70)));
+            out.push(seg((0.44, 0.62), (0.36, 0.54)));
+        }
         '…' => {
             for i in 0..3 {
                 out.extend(dot_curves(0.12 + i as f32 * 0.18, 0.04, 0.045));
@@ -480,6 +552,8 @@ impl GlyphFont for BuiltinStrokeFont {
             '∫' => 0.44,
             '→' | '←' => 0.62,
             '…' => 0.62,
+            '^' | '~' | '_' | '\u{0304}' | '\u{0308}' | '\u{20D7}' => 0.62,
+            '\u{0307}' => 0.30,
             _ => 0.55,
         }
     }
@@ -496,9 +570,42 @@ impl GlyphFont for BuiltinStrokeFont {
         matches!(
             ch,
             '0'..='9'
-                | '+' | '-' | '=' | '<' | '>' | '(' | ')' | '[' | ']' | '/' | '|'
-                | '.' | ',' | '×' | '÷' | '±' | '≈' | '≠' | '≤' | '≥' | 'π' | '∞'
-                | '∑' | '√' | '·' | '∫' | '→' | '←' | '…'
+                | '+'
+                | '-'
+                | '='
+                | '<'
+                | '>'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '/'
+                | '|'
+                | '.'
+                | ','
+                | '×'
+                | '÷'
+                | '±'
+                | '≈'
+                | '≠'
+                | '≤'
+                | '≥'
+                | 'π'
+                | '∞'
+                | '∑'
+                | '√'
+                | '·'
+                | '∫'
+                | '→'
+                | '←'
+                | '…'
+                | '^'
+                | '~'
+                | '_'
+                | '\u{0304}'
+                | '\u{0307}'
+                | '\u{0308}'
+                | '\u{20D7}'
         )
     }
 
@@ -521,17 +628,26 @@ pub struct MathFont {
 impl MathFont {
     /// Load font default dari sistem. Kalau tidak ketemu, pakai builtin.
     pub fn with_default_font() -> Self {
-        Self { ttf: default_font_path().and_then(|p| TtfGlyphFont::from_file(&p).ok()), builtin: BuiltinStrokeFont }
+        Self {
+            ttf: default_font_path().and_then(|p| TtfGlyphFont::from_file(&p).ok()),
+            builtin: BuiltinStrokeFont,
+        }
     }
 
     /// Font builtin saja (deterministik — untuk tests & WASM).
     pub fn builtin_only() -> Self {
-        Self { ttf: None, builtin: BuiltinStrokeFont }
+        Self {
+            ttf: None,
+            builtin: BuiltinStrokeFont,
+        }
     }
 
     /// Load font dari path eksplisit.
     pub fn from_file(path: &std::path::Path) -> Result<Self, MathError> {
-        Ok(Self { ttf: Some(TtfGlyphFont::from_file(path)?), builtin: BuiltinStrokeFont })
+        Ok(Self {
+            ttf: Some(TtfGlyphFont::from_file(path)?),
+            builtin: BuiltinStrokeFont,
+        })
     }
 
     /// Apakah font TTF sistem berhasil dimuat.
@@ -609,6 +725,17 @@ mod tests {
         let f = BuiltinStrokeFont;
         let c = f.curves('∞');
         assert_eq!(c.len(), 8, "∞ = 2 lingkaran x 4 busur");
+    }
+
+    #[test]
+    fn builtin_accent_glyphs() {
+        let f = BuiltinStrokeFont;
+        for ch in [
+            '^', '~', '_', '\u{0304}', '\u{0307}', '\u{0308}', '\u{20D7}',
+        ] {
+            assert!(f.has_glyph(ch), "accent {ch:?} harus ada");
+            assert!(!f.curves(ch).is_empty(), "accent {ch:?} harus tergambar");
+        }
     }
 
     #[test]

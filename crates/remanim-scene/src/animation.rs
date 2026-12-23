@@ -1,12 +1,24 @@
-//! Animation system. Padanan `manim.animation`.
+//! Animation system. Padanan `manim.animation` (CE) + `manim.animation`
+//! (GL), diperluas dengan timeline berbasis jendela waktu (window).
 //!
-//! Animasi memodifikasi VMobject secara temporal: diberikan waktu `t`
-//! (progress 0.0..1.0 setelah rate function), animasi menghasilkan
-//! kondisi mobject pada momen itu.
+//! Model eksekusi:
+//! - [`Animation`] mendeskripsikan satu perubahan pada mobject target.
+//! - [`compile_timeline`] mengekspansi animasi (termasuk kelompok
+//!   [`GroupKind::Parallel`], [`GroupKind::Succession`],
+//!   [`GroupKind::LaggedStart`]) menjadi deretan [`TimelineEntry`] dengan
+//!   jendela `[start, start+duration]` absolut.
+//! - [`build_frame`] menghitung state mobjects + overlays pada waktu `t`:
+//!   animasi yang belum mulai TIDAK menyentuh state (fix bug timeline),
+//!   animasi yang lewat terkunci di state finalnya (padanan Manim).
+//! - Animasi overlay ([`Animation::Flash`], [`Animation::FocusOn`],
+//!   [`Animation::Circumscribe`]) menghasilkan mobjects sementara yang
+//!   digambar di atas scene tanpa mengubah mobjects persisten.
 
 use remanim_core::align::align_data;
-use remanim_core::mobject::VMobject;
+use remanim_core::mobject::{Rgba, VMobject};
+use remanim_core::point::{Point3D, UP};
 use remanim_core::rate_functions;
+use remanim_core::shapes::{circle, line, rectangle};
 
 /// Fungsi easing animasi.
 pub type RateFn = fn(f32) -> f32;
@@ -19,6 +31,18 @@ pub enum Target {
     All,
 }
 
+/// Jenis kelompok animasi (padanan `AnimationGroup`, `Succession`,
+/// `LaggedStart` di ManimCE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupKind {
+    /// Semua item berjalan bersamaan pada jendela yang sama.
+    Parallel,
+    /// Item berjalan berurutan (dibagi proporsional durasi masing-masing).
+    Succession,
+    /// Item mulai bertahap dengan `lag_ratio` (0 = parallel, 1 = succession).
+    LaggedStart,
+}
+
 /// Animasi dasar.
 #[derive(Debug, Clone)]
 pub enum Animation {
@@ -29,12 +53,86 @@ pub enum Animation {
         duration: f32,
         rate_fn: RateFn,
     },
+    /// Padanan `Write`: sama dengan Create tapi semantik menulis
+    /// (untuk MathTex/Tex family per-glyph).
+    Write {
+        target: Target,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `Unwrite`: kebalikan Write — path menghilang dari akhir.
+    Unwrite {
+        target: Target,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `DrawBorderThenFill`: border (stroke) digambar dulu,
+    /// fill menyusul di paruh kedua.
+    DrawBorderThenFill {
+        target: Target,
+        duration: f32,
+        rate_fn: RateFn,
+    },
     /// Padanan `Transform(source, target)`: interpolasi antar VMobject.
     Transform {
-        /// Index mobject yang berubah di scene.
         target: Target,
-        /// VMobject tujuan.
         to: VMobject,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `ReplacementTransform`: transform dengan semantik
+    /// penggantian (identitas baru). Secara visual identik dengan
+    /// `Transform` pada pipeline raster ReManim.
+    ReplacementTransform {
+        target: Target,
+        to: VMobject,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `TransformMatchingTex` (3b1b): morph antar formula
+    /// per-part (submobject per-glyph) berurutan; sisanya fade.
+    TransformMatchingTex {
+        target: Target,
+        to: VMobject,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `TransformMatchingShapes` (3b1b): morph antar shape
+    /// bebas dengan pematchanan geometri greedy.
+    TransformMatchingShapes {
+        target: Target,
+        to: VMobject,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `TransformFromCopy(source, target)`: mobject target
+    /// muncul dengan morphing dari salinan mobject sumber (sumber tetap).
+    TransformFromCopy {
+        target: Target,
+        from: VMobject,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `CrossFade`: source fade-out sementara target fade-in
+    /// pada slot yang sama (tanpa morphing titik).
+    CrossFade {
+        target: Target,
+        to: VMobject,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `MoveToTarget`: mobject bergerak (posisi) ke center
+    /// mobject target tanpa mengubah bentuknya.
+    MoveToTarget {
+        target: Target,
+        to: VMobject,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `Restore`: kembali ke snapshot state yang disimpan.
+    Restore {
+        target: Target,
+        saved: VMobject,
         duration: f32,
         rate_fn: RateFn,
     },
@@ -48,6 +146,75 @@ pub enum Animation {
         duration: f32,
         rate_fn: RateFn,
     },
+    /// Padanan `Indicate`: scale singkat + kilat warna lalu kembali.
+    Indicate {
+        target: Target,
+        scale_factor: f32,
+        flash_color: Rgba,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `ApplyWave`: gelombang sinus menyapu mobject dari kiri
+    /// ke kanan, kembali ke bentuk asli di akhir.
+    ApplyWave {
+        target: Target,
+        amplitude: f32,
+        wiggles: f32,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `Rotate`: rotasi di bidang layar terhadap center.
+    Rotate {
+        target: Target,
+        angle: f32,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `ScaleInPlace`: skala proporsional terhadap center.
+    ScaleInPlace {
+        target: Target,
+        factor: f32,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `Shift`: translasi vektor.
+    Shift {
+        target: Target,
+        vector: Point3D,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    // ---- overlay-only: menghasilkan mobjects sementara di atas scene ----
+    /// Padanan `Flash`: letupan garis dari sebuah titik.
+    Flash {
+        point: Point3D,
+        color: Rgba,
+        line_length: f32,
+        num_lines: usize,
+        duration: f32,
+    },
+    /// Padanan `FocusOn`: ring kecil mengecil dan menghilang di titik.
+    FocusOn {
+        point: Point3D,
+        color: Rgba,
+        duration: f32,
+    },
+    /// Padanan `Circumscribe`: bingkai mengelilingi target, digambar
+    /// lalu memudar.
+    Circumscribe {
+        target: Target,
+        color: Rgba,
+        buff: f32,
+        duration: f32,
+    },
+    /// Kelompok animasi (padanan `AnimationGroup`/`Succession`/
+    /// `LaggedStart`). `duration <= 0` berarti dihitung otomatis.
+    Group {
+        kind: GroupKind,
+        items: Vec<Animation>,
+        lag_ratio: f32,
+        duration: f32,
+    },
     Wait {
         duration: f32,
     },
@@ -58,33 +225,347 @@ impl Animation {
         match self {
             Animation::Wait { duration }
             | Animation::Create { duration, .. }
+            | Animation::Write { duration, .. }
+            | Animation::Unwrite { duration, .. }
+            | Animation::DrawBorderThenFill { duration, .. }
             | Animation::Transform { duration, .. }
+            | Animation::ReplacementTransform { duration, .. }
+            | Animation::TransformMatchingTex { duration, .. }
+            | Animation::TransformMatchingShapes { duration, .. }
+            | Animation::TransformFromCopy { duration, .. }
+            | Animation::CrossFade { duration, .. }
+            | Animation::MoveToTarget { duration, .. }
+            | Animation::Restore { duration, .. }
             | Animation::FadeIn { duration, .. }
-            | Animation::FadeOut { duration, .. } => *duration,
+            | Animation::FadeOut { duration, .. }
+            | Animation::Indicate { duration, .. }
+            | Animation::ApplyWave { duration, .. }
+            | Animation::Rotate { duration, .. }
+            | Animation::ScaleInPlace { duration, .. }
+            | Animation::Shift { duration, .. }
+            | Animation::Flash { duration, .. }
+            | Animation::FocusOn { duration, .. }
+            | Animation::Circumscribe { duration, .. }
+            | Animation::Group { duration, .. } => *duration,
         }
     }
 
-    /// Terapkan animasi ke satu mobject pada progress `p` (0..1).
-    /// Mengembalikan kondisi mobject pada momen itu.
+    /// Total durasi efektif, termasuk perhitungan otomatis kelompok.
+    pub fn total_duration(&self) -> f32 {
+        if let Animation::Group {
+            kind,
+            items,
+            lag_ratio,
+            duration,
+        } = self
+        {
+            let n = items.len();
+            if n == 0 {
+                return 0.0;
+            }
+            if *duration > 0.0 {
+                return *duration;
+            }
+            return match kind {
+                GroupKind::Parallel => items
+                    .iter()
+                    .map(|a| a.total_duration())
+                    .fold(0.0f32, f32::max),
+                GroupKind::Succession => items.iter().map(|a| a.total_duration()).sum(),
+                GroupKind::LaggedStart => {
+                    let sub = items
+                        .iter()
+                        .map(|a| a.total_duration())
+                        .fold(0.0f32, f32::max);
+                    sub * (1.0 + (n as f32 - 1.0) * lag_ratio.max(0.0))
+                }
+            };
+        }
+        self.duration()
+    }
+
+    /// Daftar index mobject yang jadi target animasi. `None` = tidak
+    /// memodifikasi mobjects persisten (overlay / Wait).
+    fn target_indices(&self, count: usize) -> Option<Vec<usize>> {
+        match self {
+            Animation::Wait { .. } | Animation::Flash { .. } | Animation::FocusOn { .. } => None,
+            Animation::Circumscribe { target, .. } => Some(indices_of(*target, count)),
+            Animation::Transform { target, .. }
+            | Animation::ReplacementTransform { target, .. }
+            | Animation::TransformMatchingTex { target, .. }
+            | Animation::TransformMatchingShapes { target, .. }
+            | Animation::TransformFromCopy { target, .. }
+            | Animation::CrossFade { target, .. }
+            | Animation::MoveToTarget { target, .. }
+            | Animation::Restore { target, .. }
+            | Animation::Create { target, .. }
+            | Animation::Write { target, .. }
+            | Animation::Unwrite { target, .. }
+            | Animation::DrawBorderThenFill { target, .. }
+            | Animation::FadeIn { target, .. }
+            | Animation::FadeOut { target, .. }
+            | Animation::Indicate { target, .. }
+            | Animation::ApplyWave { target, .. }
+            | Animation::Rotate { target, .. }
+            | Animation::ScaleInPlace { target, .. }
+            | Animation::Shift { target, .. } => Some(indices_of(*target, count)),
+            Animation::Group { .. } => None, // diekspansi di compile_timeline
+        }
+    }
+}
+
+fn indices_of(t: Target, count: usize) -> Vec<usize> {
+    match t {
+        Target::All => (0..count).collect(),
+        Target::Index(i) => vec![i.min(count.saturating_sub(1))],
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Timeline
+// ---------------------------------------------------------------------------
+
+/// Satu entri timeline: animasi leaf dengan jendela waktu absolut.
+#[derive(Debug, Clone)]
+pub struct TimelineEntry {
+    pub anim: Animation,
+    pub start: f32,
+    pub duration: f32,
+}
+
+/// Ekspansi animasi (termasuk nested group) menjadi entries berjendela.
+fn expand(anim: &Animation, start: f32, avail: f32, out: &mut Vec<TimelineEntry>) {
+    let avail = avail.max(1e-6);
+    match anim {
+        Animation::Group {
+            kind,
+            items,
+            lag_ratio,
+            ..
+        } => {
+            let n = items.len();
+            if n == 0 {
+                return;
+            }
+            match kind {
+                GroupKind::Parallel => {
+                    for item in items {
+                        expand(item, start, avail, out);
+                    }
+                }
+                GroupKind::Succession => {
+                    let total: f32 = items.iter().map(|a| a.total_duration()).sum();
+                    let mut cursor = start;
+                    for item in items {
+                        let slice = if total > 0.0 {
+                            avail * (item.total_duration() / total)
+                        } else {
+                            avail / n as f32
+                        };
+                        expand(item, cursor, slice, out);
+                        cursor += slice;
+                    }
+                }
+                GroupKind::LaggedStart => {
+                    let lag = lag_ratio.clamp(0.0, 1.0);
+                    let sub = avail / (1.0 + (n as f32 - 1.0) * lag);
+                    for (i, item) in items.iter().enumerate() {
+                        expand(item, start + i as f32 * lag * sub, sub, out);
+                    }
+                }
+            }
+        }
+        leaf => out.push(TimelineEntry {
+            anim: leaf.clone(),
+            start,
+            duration: avail,
+        }),
+    }
+}
+
+/// Kompilasi queue animasi menjadi timeline berjendela (urut mulai).
+pub fn compile_timeline(initial: &[VMobject], animations: &[Animation]) -> Vec<TimelineEntry> {
+    let _ = initial;
+    let mut entries = Vec::new();
+    let mut cursor = 0.0f32;
+    for anim in animations {
+        let total = anim.total_duration().max(1e-6);
+        expand(anim, cursor, total, &mut entries);
+        cursor += total;
+    }
+    // stabil: urut berdasarkan start; urutan input dipertahankan saat seri
+    entries.sort_by(|a, b| a.start.total_cmp(&b.start));
+    entries
+}
+
+/// State frame: mobjects persisten + overlays sementara.
+#[derive(Debug, Clone, Default)]
+pub struct FrameState {
+    pub mobjects: Vec<VMobject>,
+    pub overlays: Vec<VMobject>,
+}
+
+/// Hitung state mobjects + overlays pada waktu `t` (detik) sepanjang
+/// timeline. Aturan:
+/// - `t` sebelum jendela animasi -> state tidak diubah (bug fix: animasi
+///   yang belum mulai tidak lagi mengganti mobject di p=0);
+/// - `t` di dalam jendela -> apply dengan progress ter-clamp;
+/// - `t` setelah jendela -> state final terkunci.
+pub fn build_frame(initial: &[VMobject], entries: &[TimelineEntry], t: f32) -> FrameState {
+    let mut current: Vec<VMobject> = initial.to_vec();
+    let mut overlays: Vec<VMobject> = Vec::new();
+
+    for entry in entries {
+        if t < entry.start - 1e-9 {
+            continue;
+        }
+        let dur = entry.duration.max(1e-6);
+        let p = ((t - entry.start) / dur).clamp(0.0, 1.0);
+        let anim = &entry.anim;
+
+        // overlay-only animations
+        match anim {
+            Animation::Flash {
+                point,
+                color,
+                line_length,
+                num_lines,
+                ..
+            } => {
+                overlays.push(flash_overlay(*point, *color, *line_length, *num_lines, p));
+                continue;
+            }
+            Animation::FocusOn { point, color, .. } => {
+                overlays.push(focus_overlay(*point, *color, p));
+                continue;
+            }
+            Animation::Circumscribe {
+                target: _,
+                color,
+                buff,
+                ..
+            } => {
+                let idxs = anim.target_indices(current.len()).unwrap_or_default();
+                if let Some(&i) = idxs.first() {
+                    overlays.push(circumscribe_overlay(&current[i], *color, *buff, p));
+                }
+                continue;
+            }
+            Animation::Wait { .. } => continue,
+            Animation::Group { .. } => continue, // tidak pernah sampai sini
+            _ => {}
+        }
+
+        let eased = (anim_rate(anim))(p);
+        let indices = anim.target_indices(current.len());
+        if let Some(list) = indices {
+            for i in list {
+                if i < current.len() {
+                    current[i] = anim.apply_to(&current[i], eased);
+                }
+            }
+        }
+    }
+
+    FrameState {
+        mobjects: current,
+        overlays,
+    }
+}
+
+/// Kompatibilitas API lama: hanya mobjects (tanpa overlays).
+pub fn build_frame_mobjects(
+    initial: &[VMobject],
+    animations: &[Animation],
+    t: f32,
+) -> Vec<VMobject> {
+    let entries = compile_timeline(initial, animations);
+    build_frame(initial, &entries, t).mobjects
+}
+
+fn anim_rate(a: &Animation) -> RateFn {
+    match a {
+        Animation::Create { rate_fn, .. }
+        | Animation::Write { rate_fn, .. }
+        | Animation::Unwrite { rate_fn, .. }
+        | Animation::DrawBorderThenFill { rate_fn, .. }
+        | Animation::Transform { rate_fn, .. }
+        | Animation::ReplacementTransform { rate_fn, .. }
+        | Animation::TransformMatchingTex { rate_fn, .. }
+        | Animation::TransformMatchingShapes { rate_fn, .. }
+        | Animation::TransformFromCopy { rate_fn, .. }
+        | Animation::CrossFade { rate_fn, .. }
+        | Animation::MoveToTarget { rate_fn, .. }
+        | Animation::Restore { rate_fn, .. }
+        | Animation::FadeIn { rate_fn, .. }
+        | Animation::FadeOut { rate_fn, .. }
+        | Animation::Indicate { rate_fn, .. }
+        | Animation::ApplyWave { rate_fn, .. }
+        | Animation::Rotate { rate_fn, .. }
+        | Animation::ScaleInPlace { rate_fn, .. }
+        | Animation::Shift { rate_fn, .. } => *rate_fn,
+        Animation::Flash { .. } | Animation::FocusOn { .. } | Animation::Circumscribe { .. } => {
+            rate_functions::linear
+        }
+        Animation::Wait { .. } | Animation::Group { .. } => rate_functions::linear,
+    }
+}
+
+fn lerp_style(out: &mut VMobject, from: &VMobject, to: &VMobject, t: f32) {
+    out.stroke_color = from.stroke_color.lerp(to.stroke_color, t);
+    out.fill_color = from.fill_color.lerp(to.fill_color, t);
+    out.fill_opacity = from.fill_opacity + (to.fill_opacity - from.fill_opacity) * t;
+    out.stroke_opacity = from.stroke_opacity + (to.stroke_opacity - from.stroke_opacity) * t;
+    out.stroke_width = from.stroke_width + (to.stroke_width - from.stroke_width) * t;
+}
+
+impl Animation {
+    /// Terapkan animasi ke satu mobject pada progress `p` (0..1, sudah
+    /// melalui rate function).
     fn apply_to(&self, m: &VMobject, p: f32) -> VMobject {
         match self {
-            // Create di family (MathTex/VGroup): glyph tergambar
+            // Create/Write di family (MathTex/VGroup): glyph tergambar
             // berurutan mengikuti urutan DFS — padanan Write Manim.
-            Animation::Create { .. } => {
+            Animation::Create { .. } | Animation::Write { .. } => {
                 if m.submobjects.is_empty() {
                     m.partial(p)
                 } else {
                     m.partial_family(p)
                 }
             }
-            Animation::Transform { to, .. } => {
+            Animation::Unwrite { .. } => {
+                // kebalikan create: ambil partial dari (1-p) ke 1.
+                let un = m.partial_family(1.0 - p);
+                if m.submobjects.is_empty() {
+                    m.partial(1.0 - p)
+                } else {
+                    un
+                }
+            }
+            Animation::DrawBorderThenFill { .. } => {
+                let mut out = m.clone();
+                if p < 0.5 {
+                    // border digambar: stroke penuh, fill kosong
+                    let pp = p / 0.5;
+                    let mut border = if m.submobjects.is_empty() {
+                        m.partial(pp)
+                    } else {
+                        m.partial_family(pp)
+                    };
+                    border.fill_opacity = 0.0;
+                    border.stroke_opacity = m.stroke_opacity.max(1.0);
+                    out = border;
+                } else {
+                    // fill menyusul
+                    let fp = (p - 0.5) / 0.5;
+                    out.fill_opacity = m.fill_opacity * fp;
+                }
+                out
+            }
+            Animation::Transform { to, .. } | Animation::ReplacementTransform { to, .. } => {
                 let (a, b) = align_data(m, to);
                 let mut out = a.interpolate_points(&b, p);
-                // interpolasi style
-                out.stroke_color = m.stroke_color.lerp(to.stroke_color, p);
-                out.fill_color = m.fill_color.lerp(to.fill_color, p);
-                out.fill_opacity = m.fill_opacity + (to.fill_opacity - m.fill_opacity) * p;
-                out.stroke_width = m.stroke_width + (to.stroke_width - m.stroke_width) * p;
+                lerp_style(&mut out, m, to, p);
                 // children: pairwise kalau jumlahnya sama; kalau beda,
                 // children target fade-in pada posisi akhirnya
                 if !m.submobjects.is_empty() && m.submobjects.len() == to.submobjects.len() {
@@ -95,12 +576,7 @@ impl Animation {
                         .map(|(cm, ct)| {
                             let (ca, cb) = align_data(cm, ct);
                             let mut r = ca.interpolate_points(&cb, p);
-                            r.stroke_color = cm.stroke_color.lerp(ct.stroke_color, p);
-                            r.fill_color = cm.fill_color.lerp(ct.fill_color, p);
-                            r.fill_opacity =
-                                cm.fill_opacity + (ct.fill_opacity - cm.fill_opacity) * p;
-                            r.stroke_width =
-                                cm.stroke_width + (ct.stroke_width - cm.stroke_width) * p;
+                            lerp_style(&mut r, cm, ct, p);
                             r
                         })
                         .collect();
@@ -129,6 +605,54 @@ impl Animation {
                 }
                 out
             }
+            Animation::TransformMatchingTex { to, .. } => {
+                let matched = crate::morph::MorphMatch::sequential(
+                    if m.submobjects.is_empty() {
+                        1
+                    } else {
+                        m.submobjects.len()
+                    },
+                    if to.submobjects.is_empty() {
+                        1
+                    } else {
+                        to.submobjects.len()
+                    },
+                );
+                crate::morph::morph_frame(m, to, &matched, p)
+            }
+            Animation::TransformMatchingShapes { to, .. } => {
+                let matched = crate::morph::MorphMatch::geometric(m, to);
+                crate::morph::morph_frame(m, to, &matched, p)
+            }
+            Animation::TransformFromCopy { from, .. } => {
+                // target morphing dari salinan sumber + fade-in
+                let (a, b) = align_data(from, m);
+                let mut out = a.interpolate_points(&b, p);
+                lerp_style(&mut out, from, m, p);
+                out.scale_opacity(p);
+                out
+            }
+            Animation::CrossFade { to, .. } => {
+                // source fade-out & target fade-in tanpa morphing
+                let mut src = m.clone();
+                src.scale_opacity(1.0 - p);
+                let mut dst = to.clone();
+                dst.scale_opacity(p);
+                VMobject::vgroup(vec![src, dst])
+            }
+            Animation::MoveToTarget { to, .. } => {
+                // hanya bergerak: shift menuju center target
+                let delta = to.center() - m.center();
+                let mut out = m.clone();
+                out.shift(delta * p);
+                out
+            }
+            Animation::Restore { saved, .. } => {
+                let (a, b) = align_data(m, saved);
+                let mut out = a.interpolate_points(&b, p);
+                lerp_style(&mut out, m, saved, p);
+                out
+            }
             Animation::FadeIn { .. } => {
                 let mut out = m.clone();
                 out.stroke_opacity *= p;
@@ -147,111 +671,387 @@ impl Animation {
                 }
                 out
             }
-            Animation::Wait { .. } => m.clone(),
+            Animation::Indicate {
+                scale_factor,
+                flash_color,
+                ..
+            } => {
+                // envelope sin(pi*p): kembali ke state asli di ujung
+                let env = (std::f32::consts::PI * p).sin();
+                let factor = 1.0 + (scale_factor - 1.0) * env;
+                let c = m.center();
+                let mut out = m.mapped(|pt| c + (pt - c) * factor);
+                out.stroke_color = m.stroke_color.lerp(*flash_color, env * 0.85);
+                out
+            }
+            Animation::ApplyWave {
+                amplitude, wiggles, ..
+            } => {
+                let env = (std::f32::consts::PI * p).sin();
+                let (min, max) = match m.bounding_box() {
+                    Some(b) => b,
+                    None => return m.clone(),
+                };
+                let span = (max.x - min.x).max(1e-4);
+                let phase = std::f32::consts::TAU * p;
+                m.mapped(|pt| {
+                    let xn = (pt.x - min.x) / span;
+                    let disp =
+                        amplitude * env * (std::f32::consts::TAU * wiggles * xn + phase).sin();
+                    pt + UP * disp
+                })
+            }
+            Animation::Rotate { angle, .. } => {
+                let mut out = m.clone();
+                out.rotate_about_center(angle * p);
+                out
+            }
+            Animation::ScaleInPlace { factor, .. } => {
+                let f = 1.0 + (factor - 1.0) * p;
+                let c = m.center();
+                m.mapped(|pt| c + (pt - c) * f)
+            }
+            Animation::Shift { vector, .. } => {
+                let mut out = m.clone();
+                out.shift(*vector * p);
+                out
+            }
+            Animation::Flash { .. }
+            | Animation::FocusOn { .. }
+            | Animation::Circumscribe { .. } => m.clone(),
+            Animation::Wait { .. } | Animation::Group { .. } => m.clone(),
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Overlay builders
+// ---------------------------------------------------------------------------
+
+fn flash_overlay(
+    point: Point3D,
+    color: Rgba,
+    line_length: f32,
+    num_lines: usize,
+    p: f32,
+) -> VMobject {
+    let n = num_lines.max(4);
+    let opacity = (1.0 - p).max(0.0);
+    let inner = line_length * 0.35;
+    let outer = line_length * (0.35 + 0.65 * p);
+    let mut lines = Vec::new();
+    for k in 0..n {
+        let a = k as f32 / n as f32 * std::f32::consts::TAU;
+        let dir = Point3D::new(a.cos(), a.sin(), 0.0);
+        let mut l = line(point + dir * inner, point + dir * outer);
+        l.stroke_color = color;
+        l.stroke_opacity = opacity;
+        l.stroke_width = 3.0;
+        lines.push(l);
+    }
+    VMobject::vgroup(lines)
+}
+
+fn focus_overlay(point: Point3D, color: Rgba, p: f32) -> VMobject {
+    let radius = 0.08 + 0.6 * (1.0 - p);
+    let mut c = circle(point, radius);
+    c.stroke_color = color;
+    c.stroke_width = 3.0;
+    c.fill_opacity = 0.0;
+    c.stroke_opacity = (std::f32::consts::PI * p).sin();
+    c
+}
+
+fn circumscribe_overlay(target: &VMobject, color: Rgba, buff: f32, p: f32) -> VMobject {
+    let (min, max) = match target.bounding_box() {
+        Some(b) => b,
+        None => return VMobject::new(),
+    };
+    let w = max.x - min.x + 2.0 * buff;
+    let h = max.y - min.y + 2.0 * buff;
+    let mut rect = rectangle(w, h);
+    let center = (min + max) / 2.0;
+    rect.move_to(center);
+    rect.stroke_color = color;
+    rect.stroke_width = 3.0;
+    rect.fill_opacity = 0.0;
+    // paruh pertama: digambar; paruh kedua: memudar
+    if p < 0.6 {
+        rect.stroke_opacity = 1.0;
+        rect.partial(p / 0.6)
+    } else {
+        rect.stroke_opacity = 1.0 - (p - 0.6) / 0.4;
+        rect
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Builders — padanan pemanggilan `self.play(...)` dengan default Manim
+// ---------------------------------------------------------------------------
 
 /// Helper konstruksi dengan rate function default Manim (`smooth`).
 pub mod builders {
     use super::*;
 
+    const T: f32 = 1.0;
+
     pub fn create(target: usize) -> Animation {
-        Animation::Create { target: Target::Index(target), duration: 1.0, rate_fn: rate_functions::smooth }
+        Animation::Create {
+            target: Target::Index(target),
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
     }
 
     pub fn create_with(target: usize, duration: f32) -> Animation {
-        Animation::Create { target: Target::Index(target), duration, rate_fn: rate_functions::smooth }
+        Animation::Create {
+            target: Target::Index(target),
+            duration,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `Write(...)` — duration 1.0.
+    pub fn write(target: usize) -> Animation {
+        Animation::Write {
+            target: Target::Index(target),
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn write_with(target: usize, duration: f32) -> Animation {
+        Animation::Write {
+            target: Target::Index(target),
+            duration,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn unwrite(target: usize) -> Animation {
+        Animation::Unwrite {
+            target: Target::Index(target),
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn draw_border_then_fill(target: usize) -> Animation {
+        Animation::DrawBorderThenFill {
+            target: Target::Index(target),
+            duration: 1.5,
+            rate_fn: rate_functions::smooth,
+        }
     }
 
     pub fn transform(target: usize, to: VMobject) -> Animation {
-        Animation::Transform { target: Target::Index(target), to, duration: 1.0, rate_fn: rate_functions::smooth }
+        Animation::Transform {
+            target: Target::Index(target),
+            to,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
     }
 
     pub fn transform_with(target: usize, to: VMobject, duration: f32) -> Animation {
-        Animation::Transform { target: Target::Index(target), to, duration, rate_fn: rate_functions::smooth }
+        Animation::Transform {
+            target: Target::Index(target),
+            to,
+            duration,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn replacement_transform(target: usize, to: VMobject) -> Animation {
+        Animation::ReplacementTransform {
+            target: Target::Index(target),
+            to,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `TransformMatchingTex(a, b)` — duration 1.5.
+    pub fn transform_matching_tex(target: usize, to: VMobject) -> Animation {
+        Animation::TransformMatchingTex {
+            target: Target::Index(target),
+            to,
+            duration: 1.5,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `TransformMatchingShapes(a, b)` — duration 1.5.
+    pub fn transform_matching_shapes(target: usize, to: VMobject) -> Animation {
+        Animation::TransformMatchingShapes {
+            target: Target::Index(target),
+            to,
+            duration: 1.5,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn transform_from_copy(source_index: usize, target: usize, source: VMobject) -> Animation {
+        // `source` = salinan mobject sumber; diposisikan ke center target
+        // oleh pemanggil bila perlu (state target dipakai apa adanya).
+        let _ = source_index;
+        Animation::TransformFromCopy {
+            target: Target::Index(target),
+            from: source,
+            duration: 1.5,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn cross_fade(target: usize, to: VMobject) -> Animation {
+        Animation::CrossFade {
+            target: Target::Index(target),
+            to,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn move_to_target(target: usize, to: VMobject) -> Animation {
+        Animation::MoveToTarget {
+            target: Target::Index(target),
+            to,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn restore(target: usize, saved: VMobject) -> Animation {
+        Animation::Restore {
+            target: Target::Index(target),
+            saved,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
     }
 
     pub fn fade_in(target: usize) -> Animation {
-        Animation::FadeIn { target: Target::Index(target), duration: 1.0, rate_fn: rate_functions::smooth }
+        Animation::FadeIn {
+            target: Target::Index(target),
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
     }
 
     pub fn fade_out(target: usize) -> Animation {
-        Animation::FadeOut { target: Target::Index(target), duration: 1.0, rate_fn: rate_functions::smooth }
+        Animation::FadeOut {
+            target: Target::Index(target),
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn indicate(target: usize) -> Animation {
+        Animation::Indicate {
+            target: Target::Index(target),
+            scale_factor: 1.2,
+            flash_color: Rgba::YELLOW,
+            duration: 2.0,
+            rate_fn: rate_functions::there_and_back,
+        }
+    }
+
+    pub fn apply_wave(target: usize) -> Animation {
+        Animation::ApplyWave {
+            target: Target::Index(target),
+            amplitude: 0.6,
+            wiggles: 2.0,
+            duration: T,
+            rate_fn: rate_functions::linear,
+        }
+    }
+
+    pub fn rotate(target: usize, angle: f32) -> Animation {
+        Animation::Rotate {
+            target: Target::Index(target),
+            angle,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn scale_in_place(target: usize, factor: f32) -> Animation {
+        Animation::ScaleInPlace {
+            target: Target::Index(target),
+            factor,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn shift(target: usize, vector: Point3D) -> Animation {
+        Animation::Shift {
+            target: Target::Index(target),
+            vector,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    pub fn flash(point: Point3D) -> Animation {
+        Animation::Flash {
+            point,
+            color: Rgba::YELLOW,
+            line_length: 0.6,
+            num_lines: 12,
+            duration: T,
+        }
+    }
+
+    pub fn focus_on(point: Point3D) -> Animation {
+        Animation::FocusOn {
+            point,
+            color: Rgba::YELLOW,
+            duration: T,
+        }
+    }
+
+    pub fn circumscribe(target: usize) -> Animation {
+        Animation::Circumscribe {
+            target: Target::Index(target),
+            color: Rgba::YELLOW,
+            buff: 0.2,
+            duration: 1.5,
+        }
     }
 
     pub fn wait(duration: f32) -> Animation {
         Animation::Wait { duration }
     }
-}
 
-/// Hitung kondisi mobjects pada waktu `t` (detik) sepanjang queue
-/// animasi. Animasi dieksekusi berurutan; mobjects berubah secara
-/// kumulatif (state akhir satu animasi = state awal animasi berikut).
-pub fn build_frame_mobjects(
-    initial: &[VMobject],
-    animations: &[Animation],
-    t: f32,
-) -> Vec<VMobject> {
-    let mut current: Vec<VMobject> = initial.to_vec();
-    let mut elapsed = 0.0;
-
-    // Timeline absolut: tiap animasi SELALU di-apply dengan p yang
-    // di-clamp ke [0,1] berdasarkan waktu mulainya. Efeknya:
-    // - animasi yang belum mulai (p=0): FadeIn invisible, Create
-    //   kosong, Transform di state awal — sama seperti Manim;
-    // - animasi yang sudah lewat (p=1): state finalnya terkunci.
-    for anim in animations {
-        let dur = anim.duration().max(1e-6);
-        let p = ((t - elapsed) / dur).clamp(0.0, 1.0);
-        let eased = match anim {
-            Animation::Wait { .. } => p,
-            _ => (anim_rate(anim))(p),
-        };
-        apply_animation(&mut current, anim, eased);
-        elapsed += dur;
-    }
-
-    current
-}
-
-fn anim_rate(a: &Animation) -> RateFn {
-    match a {
-        Animation::Create { rate_fn, .. }
-        | Animation::Transform { rate_fn, .. }
-        | Animation::FadeIn { rate_fn, .. }
-        | Animation::FadeOut { rate_fn, .. } => *rate_fn,
-        Animation::Wait { .. } => rate_functions::linear,
-    }
-}
-
-fn apply_animation(mobjects: &mut [VMobject], anim: &Animation, p: f32) {
-    if let Some(indices) = anim.target_indices(mobjects.len()) {
-        for i in indices {
-            if i < mobjects.len() {
-                mobjects[i] = anim.apply_to(&mobjects[i], p);
-            }
+    /// Padanan `AnimationGroup(*anims, run_time)`.
+    pub fn animation_group(items: Vec<Animation>) -> Animation {
+        Animation::Group {
+            kind: GroupKind::Parallel,
+            items,
+            lag_ratio: 0.0,
+            duration: 0.0,
         }
     }
-}
 
-impl Animation {
-    /// Daftar index mobject yang jadi target animasi.
-    fn target_indices(&self, count: usize) -> Option<Vec<usize>> {
-        match self {
-            Animation::Wait { .. } => None,
-            Animation::Transform { target, .. } => Some(indices_of(*target, count)),
-            Animation::Create { target, .. } => Some(indices_of(*target, count)),
-            Animation::FadeIn { target, .. } => Some(indices_of(*target, count)),
-            Animation::FadeOut { target, .. } => Some(indices_of(*target, count)),
+    /// Padanan `Succession(*anims)`.
+    pub fn succession(items: Vec<Animation>) -> Animation {
+        Animation::Group {
+            kind: GroupKind::Succession,
+            items,
+            lag_ratio: 0.0,
+            duration: 0.0,
         }
     }
-}
 
-fn indices_of(t: Target, count: usize) -> Vec<usize> {
-    match t {
-        Target::All => (0..count).collect(),
-        Target::Index(i) => vec![i.min(count.saturating_sub(1))],
+    /// Padanan `LaggedStart(*anims, lag_ratio)`.
+    pub fn lagged_start(items: Vec<Animation>, lag_ratio: f32) -> Animation {
+        Animation::Group {
+            kind: GroupKind::LaggedStart,
+            items,
+            lag_ratio,
+            duration: 0.0,
+        }
     }
 }
 
@@ -272,6 +1072,54 @@ mod tests {
     }
 
     #[test]
+    fn write_alias_same_as_create() {
+        let m = remanim_core::mobject::VMobject::vgroup(vec![
+            line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0)),
+            line(Point3D::new(2.0, 0.0, 0.0), Point3D::new(3.0, 0.0, 0.0)),
+        ]);
+        let w = builders::write(0);
+        let at_half = w.apply_to(&m, 0.5);
+        assert_eq!(at_half.submobjects[0].num_curves(), 1);
+        assert_eq!(at_half.submobjects[1].num_curves(), 0);
+    }
+
+    #[test]
+    fn unwrite_shrinks_from_end() {
+        let g = remanim_core::mobject::VMobject::vgroup(vec![
+            line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0)),
+            line(Point3D::new(2.0, 0.0, 0.0), Point3D::new(3.0, 0.0, 0.0)),
+        ]);
+        let u = builders::unwrite(0);
+        let at_half = u.apply_to(&g, 0.5);
+        // paruh pertama tergambar penuh, yang kedua mulai menghilang
+        assert_eq!(at_half.submobjects[0].num_curves(), 1);
+        assert!(at_half.submobjects[1].num_curves() < 1);
+        let at_full = u.apply_to(&g, 1.0);
+        assert_eq!(at_full.family_curve_count(), 0);
+    }
+
+    #[test]
+    fn draw_border_then_fill_order() {
+        let mut s = square(2.0);
+        s.fill_opacity = 1.0;
+        let a = builders::draw_border_then_fill(0);
+        let mid = a.apply_to(&s, 0.25);
+        assert!(
+            mid.fill_opacity < 0.01,
+            "fill harus kosong saat border digambar"
+        );
+        assert!(
+            mid.num_curves() >= 1 && mid.num_curves() < 4,
+            "border baru tergambar sebagian: {}",
+            mid.num_curves()
+        );
+        let late = a.apply_to(&s, 0.9);
+        assert!(late.fill_opacity > 0.5, "fill muncul di paruh kedua");
+        let end = a.apply_to(&s, 1.0);
+        assert!((end.fill_opacity - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn transform_interpolates() {
         let s = square(4.0);
         let c = circle(Point3D::ZERO, 2.0);
@@ -282,41 +1130,223 @@ mod tests {
             rate_fn: rate_functions::linear,
         };
         let at_half = anim.apply_to(&s, 0.5);
-        // tengah transform harus dekat origin (square & circle sama-sama centered)
         let mid_anchor = at_half.points()[0];
         assert!(mid_anchor.length() < 3.0);
     }
 
     #[test]
-    fn create_on_group_draws_sequentially() {
-        // group: 2 glyph masing2 1 kurva -> 2 kurva total
-        let g = remanim_core::mobject::VMobject::vgroup(vec![
-            remanim_core::shapes::line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0)),
-            remanim_core::shapes::line(Point3D::new(2.0, 0.0, 0.0), Point3D::new(3.0, 0.0, 0.0)),
-        ]);
-        let anim = builders::create(0);
-        let at_half = anim.apply_to(&g, 0.5);
-        // p=0.5 dari 2 kurva: glyph pertama penuh, kedua kosong
-        assert_eq!(at_half.submobjects[0].num_curves(), 1);
-        assert_eq!(at_half.submobjects[1].num_curves(), 0);
-        let at_full = anim.apply_to(&g, 1.0);
-        assert_eq!(at_full.submobjects[0].num_curves(), 1);
-        assert_eq!(at_full.submobjects[1].num_curves(), 1);
+    fn transform_from_copy_ends_at_target() {
+        let target = circle(Point3D::new(4.0, 0.0, 0.0), 1.0);
+        let from = square(2.0);
+        let a = Animation::TransformFromCopy {
+            target: Target::Index(0),
+            from,
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let start = a.apply_to(&target, 0.0);
+        assert!(
+            start.stroke_opacity < 0.01 && start.fill_opacity < 0.01,
+            "mulai invisible"
+        );
+        let end = a.apply_to(&target, 1.0);
+        assert!((end.center() - target.center()).length() < 1e-4);
+        assert!(end.stroke_opacity > 0.99);
     }
 
     #[test]
-    fn fade_in_recurses_to_children() {
-        let g = remanim_core::mobject::VMobject::vgroup(vec![
-            remanim_core::shapes::line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0)),
-        ]);
-        let anim = builders::fade_in(0);
-        let at_half = anim.apply_to(&g, 0.5);
-        assert!((at_half.stroke_opacity - 0.5).abs() < 1e-6);
-        assert!((at_half.submobjects[0].stroke_opacity - 0.5).abs() < 1e-6);
+    fn cross_fade_blends_opacity() {
+        let mut a_src = square(2.0);
+        a_src.stroke_color = Rgba::BLUE;
+        let mut b = circle(Point3D::ZERO, 1.0);
+        b.stroke_color = Rgba::RED;
+        let a = Animation::CrossFade {
+            target: Target::Index(0),
+            to: b.clone(),
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let mid = a.apply_to(&a_src, 0.5);
+        // dua layer: source 0.5 + target 0.5
+        assert_eq!(mid.submobjects.len(), 2);
+        assert!((mid.submobjects[0].stroke_opacity - 0.5).abs() < 1e-6);
+        assert!((mid.submobjects[1].stroke_opacity - 0.5).abs() < 1e-6);
+        let end = a.apply_to(&a_src, 1.0);
+        assert!(end.submobjects[0].stroke_opacity < 0.01);
+        assert!(end.submobjects[1].stroke_opacity > 0.99);
     }
 
     #[test]
-    fn timeline_order() {
+    fn indicate_restores_original() {
+        let s = square(2.0);
+        let a = builders::indicate(0);
+        let peak = a.apply_to(&s, 0.5);
+        let peak_max = peak.bounding_box().unwrap().1.y;
+        assert!(
+            peak_max > s.bounding_box().unwrap().1.y,
+            "indicate membesar di tengah"
+        );
+        let end = a.apply_to(&s, 1.0);
+        let (smin, smax) = s.bounding_box().unwrap();
+        let (emin, emax) = end.bounding_box().unwrap();
+        assert!(
+            (smin.y - emin.y).abs() < 1e-4 && (smax.y - emax.y).abs() < 1e-4,
+            "indicate harus kembali ke ukuran asli"
+        );
+    }
+
+    #[test]
+    fn apply_wave_displaces_and_returns() {
+        let s = square(4.0);
+        let a = Animation::ApplyWave {
+            target: Target::Index(0),
+            amplitude: 1.0,
+            wiggles: 2.0,
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let mid = a.apply_to(&s, 0.25);
+        let (smin, _) = s.bounding_box().unwrap();
+        let (mmin, mmax) = mid.bounding_box().unwrap();
+        let base_h = 4.0;
+        assert!(mmax.y - mmin.y > base_h * 0.9, "gelombang mengubah bentuk");
+        let end = a.apply_to(&s, 1.0);
+        let (emin, _) = end.bounding_box().unwrap();
+        assert!((emin.y - smin.y).abs() < 1e-4, "akhir = bentuk asli");
+        let start = a.apply_to(&s, 0.0);
+        let (tmin, _) = start.bounding_box().unwrap();
+        assert!((tmin.y - smin.y).abs() < 1e-4, "awal = bentuk asli");
+    }
+
+    #[test]
+    fn rotate_and_scale() {
+        let l = line(Point3D::ZERO, Point3D::new(3.0, 0.0, 0.0));
+        let a = Animation::Rotate {
+            target: Target::Index(0),
+            angle: std::f32::consts::FRAC_PI_2,
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let end = a.apply_to(&l, 1.0);
+        let end_pts = end.points();
+        // garis (0,0)->(3,0) dirotasi 90° terhadap center (1.5,0):
+        // ujungnya sekarang di (1.5, 1.5)
+        assert!(
+            (end_pts[3].x - 1.5).abs() < 1e-4,
+            "x akhir 1.5: {:?}",
+            end_pts[3]
+        );
+        assert!(
+            (end_pts[3].y - 1.5).abs() < 1e-4,
+            "y akhir 1.5: {:?}",
+            end_pts[3]
+        );
+
+        let mut s = square(2.0);
+        s.move_to(Point3D::new(2.0, 0.0, 0.0));
+        let sc = Animation::ScaleInPlace {
+            target: Target::Index(0),
+            factor: 2.0,
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let big = sc.apply_to(&s, 1.0);
+        assert!((big.width() - 4.0).abs() < 1e-4);
+        assert!((big.center().x - 2.0).abs() < 1e-4, "center tetap");
+    }
+
+    #[test]
+    fn shift_and_move_to_target() {
+        let s = square(2.0);
+        let sh = Animation::Shift {
+            target: Target::Index(0),
+            vector: Point3D::new(3.0, 0.0, 0.0),
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let half = sh.apply_to(&s, 0.5);
+        assert!((half.center().x - 1.5).abs() < 1e-4);
+
+        let mut far = square(2.0);
+        far.move_to(Point3D::new(8.0, 4.0, 0.0));
+        let mv = Animation::MoveToTarget {
+            target: Target::Index(0),
+            to: far,
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let end = mv.apply_to(&s, 1.0);
+        assert!((end.center().x - 8.0).abs() < 1e-4);
+        assert!((end.width() - 2.0).abs() < 1e-4, "bentuk tidak berubah");
+    }
+
+    #[test]
+    fn restore_returns_to_snapshot() {
+        let orig = circle(Point3D::ZERO, 1.5);
+        let mut moved = square(2.0);
+        moved.move_to(Point3D::new(3.0, 2.0, 0.0));
+        let r = Animation::Restore {
+            target: Target::Index(0),
+            saved: orig.clone(),
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let end = r.apply_to(&moved, 1.0);
+        assert!((end.center() - orig.center()).length() < 1e-3);
+        assert!(
+            (end.width() - 3.0).abs() < 0.3,
+            "bentuk kembali ke lingkaran"
+        );
+    }
+
+    #[test]
+    fn overlays_appear_only_when_active() {
+        let s = square(2.0);
+        let entries = vec![TimelineEntry {
+            anim: Animation::Flash {
+                point: Point3D::new(2.0, 2.0, 0.0),
+                color: Rgba::YELLOW,
+                line_length: 0.5,
+                num_lines: 8,
+                duration: 1.0,
+            },
+            start: 1.0,
+            duration: 1.0,
+        }];
+        let f0 = build_frame(&[s.clone()], &entries, 0.0);
+        assert!(f0.overlays.is_empty(), "belum mulai -> tanpa overlay");
+        assert_eq!(f0.mobjects[0].num_curves(), 4, "mobject tak tersentuh");
+        let fmid = build_frame(&[s.clone()], &entries, 1.5);
+        assert_eq!(fmid.overlays.len(), 1);
+        assert_eq!(fmid.overlays[0].submobjects.len(), 8, "12 -> 8 garis flash");
+        let f0_ = build_frame(&[s.clone()], &entries, 1.0);
+        assert_eq!(f0_.overlays.len(), 1);
+    }
+
+    #[test]
+    fn circumscribe_overlay_draws_and_fades() {
+        let s = square(2.0);
+        let entries = vec![TimelineEntry {
+            anim: Animation::Circumscribe {
+                target: Target::Index(0),
+                color: Rgba::YELLOW,
+                buff: 0.3,
+                duration: 1.0,
+            },
+            start: 0.0,
+            duration: 1.0,
+        }];
+        let early = build_frame(&[s.clone()], &entries, 0.2);
+        assert_eq!(early.overlays.len(), 1);
+        // bingkai lebih besar dari target
+        let (omin, omax) = early.overlays[0].bounding_box().unwrap();
+        assert!((omax.x - omin.x) > 2.3);
+        let late = build_frame(&[s.clone()], &entries, 0.95);
+        assert!(late.overlays[0].stroke_opacity < 0.3, "memudar di akhir");
+    }
+
+    #[test]
+    fn timeline_order_fixed() {
         let l = line(Point3D::ZERO, Point3D::new(4.0, 0.0, 0.0));
         let c = circle(Point3D::ZERO, 2.0);
         let anims = vec![
@@ -333,5 +1363,127 @@ mod tests {
         // t setelah semua: fade_out penuh -> opacity 0
         let atend = build_frame_mobjects(&[l.clone()], &anims, 10.0);
         assert!(atend[0].stroke_opacity < 0.01);
+    }
+
+    #[test]
+    fn not_started_animation_does_not_touch_state() {
+        // regresi bug lama: Transform yang belum mulai mengganti jumlah
+        // kurva mobject di p=0.
+        let l = line(Point3D::ZERO, Point3D::new(4.0, 0.0, 0.0));
+        let c = circle(Point3D::ZERO, 2.0);
+        let anims = vec![builders::create(0), builders::transform(0, c)];
+        let entries = compile_timeline(&[l.clone()], &anims);
+        assert_eq!(entries.len(), 2, "kelompok leaf tetap leaf");
+        assert!(
+            (entries[1].start - 1.0).abs() < 1e-5,
+            "transform mulai di t=1"
+        );
+        let f = build_frame(&[l.clone()], &entries, 0.999);
+        assert_eq!(
+            f.mobjects[0].num_curves(),
+            1,
+            "sebelum transform, line utuh"
+        );
+    }
+
+    #[test]
+    fn lagged_start_staggers_windows() {
+        // dua mobject terpisah di scene, masing-masing fade_in
+        let l1 = line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0));
+        let l2 = line(Point3D::new(2.0, 0.0, 0.0), Point3D::new(3.0, 0.0, 0.0));
+        let group = builders::lagged_start(vec![builders::fade_in(0), builders::fade_in(1)], 0.5);
+        assert!(
+            (group.total_duration() - 1.5).abs() < 1e-5,
+            "sub=1, lag=0.5 -> total 1.5"
+        );
+        let entries = compile_timeline(&[l1.clone(), l2.clone()], &[group]);
+        assert_eq!(entries.len(), 2);
+        assert!((entries[0].start - 0.0).abs() < 1e-5);
+        assert!((entries[1].start - 0.5).abs() < 1e-5);
+        // t=1.25: mobject0 penuh (selesai di t=1), mobject1 di p=0.75
+        let f = build_frame(&[l1, l2], &entries, 1.25);
+        assert!(
+            (f.mobjects[0].stroke_opacity - 1.0).abs() < 1e-4,
+            "mobject0 selesai"
+        );
+        assert!(
+            f.mobjects[1].stroke_opacity > 0.2 && f.mobjects[1].stroke_opacity < 0.95,
+            "mobject1 sedang fade: {}",
+            f.mobjects[1].stroke_opacity
+        );
+    }
+
+    #[test]
+    fn succession_runs_sequentially() {
+        let l = line(Point3D::ZERO, Point3D::new(2.0, 0.0, 0.0));
+        let c = circle(Point3D::ZERO, 1.0);
+        let sq = square(2.0);
+        let group = builders::succession(vec![
+            builders::transform(0, c),
+            builders::transform_with(0, sq, 1.0),
+        ]);
+        assert!((group.total_duration() - 2.0).abs() < 1e-5);
+        let entries = compile_timeline(&[l.clone()], &[group]);
+        assert!((entries[0].start - 0.0).abs() < 1e-5);
+        assert!((entries[1].start - 1.0).abs() < 1e-5);
+        let mid = build_frame(&[l], &entries, 1.5);
+        assert!(
+            mid.mobjects[0].num_curves() >= 4,
+            "di t=1.5 sudah morphing ke square"
+        );
+    }
+
+    #[test]
+    fn animation_group_parallel_same_window() {
+        let l = line(Point3D::ZERO, Point3D::new(2.0, 0.0, 0.0));
+        let c = circle(Point3D::ZERO, 1.0);
+        let group =
+            builders::animation_group(vec![builders::fade_in(0), builders::transform(0, c)]);
+        let entries = compile_timeline(&[l.clone()], &[group]);
+        assert_eq!(entries.len(), 2);
+        assert!(
+            (entries[0].start - entries[1].start).abs() < 1e-6,
+            "paralel: jendela sama"
+        );
+        let f = build_frame(&[l], &entries, 0.5);
+        assert!(f.mobjects[0].stroke_opacity > 0.3);
+    }
+
+    #[test]
+    fn create_on_group_draws_sequentially() {
+        let g = remanim_core::mobject::VMobject::vgroup(vec![
+            line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0)),
+            line(Point3D::new(2.0, 0.0, 0.0), Point3D::new(3.0, 0.0, 0.0)),
+        ]);
+        let anim = builders::create(0);
+        let at_half = anim.apply_to(&g, 0.5);
+        assert_eq!(at_half.submobjects[0].num_curves(), 1);
+        assert_eq!(at_half.submobjects[1].num_curves(), 0);
+        let at_full = anim.apply_to(&g, 1.0);
+        assert_eq!(at_full.submobjects[0].num_curves(), 1);
+        assert_eq!(at_full.submobjects[1].num_curves(), 1);
+    }
+
+    #[test]
+    fn fade_in_recurses_to_children() {
+        let g = remanim_core::mobject::VMobject::vgroup(vec![line(
+            Point3D::ZERO,
+            Point3D::new(1.0, 0.0, 0.0),
+        )]);
+        let anim = builders::fade_in(0);
+        let at_half = anim.apply_to(&g, 0.5);
+        assert!((at_half.stroke_opacity - 0.5).abs() < 1e-6);
+        assert!((at_half.submobjects[0].stroke_opacity - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn replacement_transform_matches_transform_visual() {
+        let s = square(4.0);
+        let c = circle(Point3D::ZERO, 2.0);
+        let rt = builders::replacement_transform(0, c.clone());
+        let tr = builders::transform(0, c.clone());
+        let m1 = rt.apply_to(&s, 0.5);
+        let m2 = tr.apply_to(&s, 0.5);
+        assert_eq!(m1.num_curves(), m2.num_curves());
     }
 }

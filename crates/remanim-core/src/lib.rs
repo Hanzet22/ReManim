@@ -14,9 +14,11 @@ pub mod mobject;
 pub mod point;
 pub mod rate_functions;
 pub mod shapes;
+pub mod three;
 
 pub use align::align_data;
 pub use glam::Vec3;
 pub use mobject::{Mobject, Rgba, VMobject};
 pub use point::Point3D;
 pub use shapes::{circle, line, rectangle, square};
+pub use three::{sort_by_depth, Camera3D};

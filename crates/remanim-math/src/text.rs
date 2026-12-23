@@ -11,13 +11,15 @@ use remanim_core::bezier::CubicBezier;
 use remanim_core::mobject::{Rgba, VMobject};
 use remanim_core::point::Point3D;
 
+use crate::font::{FontSpec, FontStack};
 use crate::glyphfont::{GlyphFont, MathFont};
 
 /// Ukuran em default text dalam unit scene.
 pub const DEFAULT_TEXT_SIZE: f32 = 0.5;
 
-/// Jarak antar baris relatif ke tinggi em.
-const LINE_SPACING: f32 = 1.35;
+/// Jarak antar baris relatif ke tinggi em (default, padanan
+/// `line_spacing=1.35`-ish ManimCE).
+pub const DEFAULT_LINE_SPACING: f32 = 1.35;
 
 /// Hasil layout text: glyph per karakter + metrik total.
 #[derive(Debug, Clone)]
@@ -32,11 +34,24 @@ pub struct TextLayout {
     pub lines: usize,
     /// Ukuran em yang dipakai saat layout (untuk scaling glyph).
     pub size: f32,
+    /// Line spacing yang dipakai (untuk center_offset).
+    pub line_spacing: f32,
 }
 
 /// Layout string multi-baris. `size` = ukuran em dalam unit scene.
 pub fn layout_text(s: &str, font: &dyn GlyphFont, size: f32) -> TextLayout {
-    let line_h = (font.ascent() + font.descent()).max(1.0) * LINE_SPACING;
+    layout_text_with_spacing(s, font, size, DEFAULT_LINE_SPACING)
+}
+
+/// Layout dengan line spacing kustom (padanan `line_spacing=` ManimCE).
+pub fn layout_text_with_spacing(
+    s: &str,
+    font: &dyn GlyphFont,
+    size: f32,
+    line_spacing: f32,
+) -> TextLayout {
+    let ls = line_spacing.max(0.5);
+    let line_h = (font.ascent() + font.descent()).max(1.0) * ls;
     let mut glyphs = Vec::new();
     let mut max_line_w = 0.0f32;
     let mut cursor_x = 0.0f32;
@@ -66,18 +81,20 @@ pub fn layout_text(s: &str, font: &dyn GlyphFont, size: f32) -> TextLayout {
     max_line_w = max_line_w.max(cursor_x);
     let lines = (line + 1).max(1);
     // tinggi total: ascent baris pertama sampai descent baris terakhir
-    let height = (lines as f32 - 1.0) * line_h * size + font.ascent() * size
-        + font.descent() * size;
-    TextLayout { glyphs, width: max_line_w, height, lines, size }
+    let height =
+        (lines as f32 - 1.0) * line_h * size + font.ascent() * size + font.descent() * size;
+    TextLayout {
+        glyphs,
+        width: max_line_w,
+        height,
+        lines,
+        size,
+        line_spacing: ls,
+    }
 }
 
 /// Konversi text layout menjadi VMobject (fill solid, satu VMobject).
-pub fn text_vmobject(
-    s: &str,
-    font: &dyn GlyphFont,
-    size: f32,
-    color: Rgba,
-) -> VMobject {
+pub fn text_vmobject(s: &str, font: &dyn GlyphFont, size: f32, color: Rgba) -> VMobject {
     let layout = layout_text(s, font, size);
     text_layout_to_vmobject(&layout, font, color)
 }
@@ -85,17 +102,18 @@ pub fn text_vmobject(
 /// Konversi TextLayout menjadi VMobject (fill solid, satu VMobject).
 /// Glyph curves (em units) diskalakan dengan `layout.size` lalu
 /// dipindahkan ke posisi hasil layout.
-pub fn text_layout_to_vmobject(
-    layout: &TextLayout,
-    font: &dyn GlyphFont,
-    color: Rgba,
-) -> VMobject {
+pub fn text_layout_to_vmobject(layout: &TextLayout, font: &dyn GlyphFont, color: Rgba) -> VMobject {
     let s = layout.size;
     let mut curves: Vec<CubicBezier> = Vec::new();
     for (ch, x, y) in &layout.glyphs {
         for c in font.curves(*ch) {
             let t = |p: Point3D| Point3D::new(p.x * s + x, p.y * s + y, 0.0);
-            curves.push(CubicBezier { p0: t(c.p0), p1: t(c.p1), p2: t(c.p2), p3: t(c.p3) });
+            curves.push(CubicBezier {
+                p0: t(c.p0),
+                p1: t(c.p1),
+                p2: t(c.p2),
+                p3: t(c.p3),
+            });
         }
     }
     let mut v = VMobject::new();
@@ -111,26 +129,51 @@ pub fn text_layout_to_vmobject(
 pub struct TextRenderer {
     font: Arc<dyn GlyphFont>,
     size: f32,
+    line_spacing: f32,
 }
 
 impl TextRenderer {
     /// Dengan font sistem (TTF) + fallback builtin.
     pub fn with_default_font() -> Self {
-        Self { font: Arc::new(MathFont::with_default_font()), size: DEFAULT_TEXT_SIZE }
+        Self {
+            font: Arc::new(MathFont::with_default_font()),
+            size: DEFAULT_TEXT_SIZE,
+            line_spacing: DEFAULT_LINE_SPACING,
+        }
     }
 
     /// Font builtin geometris saja (deterministik — tests & WASM).
     pub fn builtin_only() -> Self {
-        Self { font: Arc::new(MathFont::builtin_only()), size: DEFAULT_TEXT_SIZE }
+        Self {
+            font: Arc::new(MathFont::builtin_only()),
+            size: DEFAULT_TEXT_SIZE,
+            line_spacing: DEFAULT_LINE_SPACING,
+        }
     }
 
     pub fn new(font: Arc<dyn GlyphFont>) -> Self {
-        Self { font, size: DEFAULT_TEXT_SIZE }
+        Self {
+            font,
+            size: DEFAULT_TEXT_SIZE,
+            line_spacing: DEFAULT_LINE_SPACING,
+        }
+    }
+
+    /// Custom font (padanan `font=` ManimCE) dengan fallback chain:
+    /// font spec -> font default sistem -> builtin geometris.
+    pub fn with_font(spec: &FontSpec) -> Self {
+        Self::new(Arc::new(FontStack::from_spec(spec)))
     }
 
     /// Atur ukuran em (unit scene).
     pub fn with_size(mut self, size: f32) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Atur line spacing (padanan `line_spacing=` ManimCE).
+    pub fn with_line_spacing(mut self, spacing: f32) -> Self {
+        self.line_spacing = spacing.max(0.5);
         self
     }
 
@@ -142,7 +185,7 @@ impl TextRenderer {
     /// Render sebagai FAMILY: satu submobject per glyph — dipakai
     /// animasi Write agar huruf muncul berurutan.
     pub fn render_family(&self, s: &str, color: Rgba) -> VMobject {
-        let layout = layout_text(s, &*self.font, self.size);
+        let layout = layout_text_with_spacing(s, &*self.font, self.size, self.line_spacing);
         let s_scale = layout.size;
         let children: Vec<VMobject> = layout
             .glyphs
@@ -157,7 +200,12 @@ impl TextRenderer {
                             let t = |p: Point3D| {
                                 Point3D::new(p.x * s_scale + x, p.y * s_scale + y, 0.0)
                             };
-                            CubicBezier { p0: t(c.p0), p1: t(c.p1), p2: t(c.p2), p3: t(c.p3) }
+                            CubicBezier {
+                                p0: t(c.p0),
+                                p1: t(c.p1),
+                                p2: t(c.p2),
+                                p3: t(c.p3),
+                            }
                         })
                         .collect(),
                 );
@@ -175,7 +223,7 @@ impl TextRenderer {
 
     /// Layout saja (tanpa curves) — untuk positioning/ukuran.
     pub fn layout(&self, s: &str) -> TextLayout {
-        layout_text(s, &*self.font, self.size)
+        layout_text_with_spacing(s, &*self.font, self.size, self.line_spacing)
     }
 
     /// Offset supaya hasil `render(s)` ter-center di origin.
@@ -190,7 +238,7 @@ impl TextLayout {
     /// VMobject. Butuh font untuk metrik ascent/descent.
     pub fn center_offset(&self, font: &dyn GlyphFont) -> (f32, f32) {
         let s = self.size;
-        let line_h = (font.ascent() + font.descent()).max(1.0) * LINE_SPACING * s;
+        let line_h = (font.ascent() + font.descent()).max(1.0) * self.line_spacing * s;
         let top = font.ascent() * s;
         let bottom = -((self.lines as f32 - 1.0) * line_h + font.descent() * s);
         let dy = -(top + bottom) / 2.0;
@@ -258,5 +306,26 @@ mod tests {
         assert_eq!(l.glyphs.len(), 4);
         let v = r.render("Rust", Rgba::WHITE);
         assert!(v.num_curves() > 0);
+    }
+
+    #[test]
+    fn font_spec_fallback_renders() {
+        // family tidak ada: fallback chain tetap menghasilkan glyph
+        let spec = crate::font::FontSpec::new("NoSuchFontFamilyXYZ");
+        let r = TextRenderer::with_font(&spec);
+        let v = r.render("Hi", Rgba::WHITE);
+        assert!(v.num_curves() > 0, "fallback chain harus merender");
+    }
+
+    #[test]
+    fn line_spacing_affects_layout() {
+        let r = TextRenderer::builtin_only().with_line_spacing(2.0);
+        let loose = r.layout("a\nb");
+        let tight = TextRenderer::builtin_only()
+            .with_line_spacing(1.0)
+            .layout("a\nb");
+        let dy_loose = loose.glyphs[0].2 - loose.glyphs[1].2;
+        let dy_tight = tight.glyphs[0].2 - tight.glyphs[1].2;
+        assert!(dy_loose > dy_tight, "spacing besar = baris lebih renggang");
     }
 }

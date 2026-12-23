@@ -1,6 +1,7 @@
-/** ReManim native Node.js API. Linux x64 GNU/glibc binary in v1.0.0. */
+/** ReManim native Node.js API. Linux x64 GNU/glibc binary.
+ * v1.0.2: tambah kamera 3D, timing LaggedStart, dan counter struktur
+ * LaTeX/MathML (parity subset dengan JSR). */
 export type Point3 = readonly [number, number, number];
-export interface CubicBezier { p0: Point3; p1: Point3; p2: Point3; p3: Point3; }
 export declare function version(): string;
 export declare function lineLength(x1:number,y1:number,z1:number,x2:number,y2:number,z2:number):number;
 export declare function circleCurveCount(radius:number):number;
@@ -14,3 +15,24 @@ export declare function thereAndBack(t:number):number;
 export declare function rushInto(t:number):number;
 export declare function rushFrom(t:number):number;
 export declare function wiggle(t:number,wiggles:number):number;
+
+/** v1.0.2 — timing LaggedStart & kamera 3D */
+export declare function thereAndBackWithPause(t:number,pauseRatio:number):number;
+export declare function laggedStartTimes(count:number,lagRatio:number,runTime:number):number[];
+export declare function cameraProject(
+  theta:number,phi:number,distance:number,focalDistance:number,
+  zoom:number,perspective:boolean,x:number,y:number,z:number,
+):Point3;
+export declare function cameraDepth(theta:number,phi:number,distance:number,x:number,y:number,z:number):number;
+
+/** v1.0.2 — konstanta 3D mobject & morph helper */
+export declare function surfaceQuadCount(resU:number,resV:number):number;
+export declare function sphereQuadCount(resTheta:number,resPhi:number):number;
+export declare function torusQuadCount(resU:number,resV:number):number;
+export declare function cubeFaceCount():number;
+export declare function alignCurveCount(curvesA:number,curvesB:number):number;
+
+/** v1.0.2 — counter struktur math (parser bawaan, deterministik) */
+export declare function latexGlyphCount(tex:string):number;
+export declare function mathmlGlyphCount(mathml:string):number;
+export declare function latexMatrixInfo(tex:string):number[]|null;

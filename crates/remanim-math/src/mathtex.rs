@@ -10,8 +10,9 @@
 use remanim_core::mobject::{Rgba, VMobject};
 
 use crate::error::MathError;
+use crate::font::{FontSpec, FontStack};
 use crate::glyphfont::MathFont;
-use crate::pipeline::{MathSource, MathTextRenderer, ReMathRenderer};
+use crate::pipeline::{MathSource, MathTextRenderer, ReMathRenderer, DEFAULT_FONT_SIZE};
 use crate::text::TextRenderer;
 
 /// Mobject formula matematika (LaTeX/KaTeX).
@@ -32,7 +33,38 @@ impl MathTex {
 
     /// Render formula dengan warna tertentu.
     pub fn with_color(tex: &str, color: Rgba) -> Result<Self, MathError> {
-        let renderer = ReMathRenderer::new(std::sync::Arc::new(MathFont::with_default_font()));
+        Self::render_with(tex, color, DEFAULT_FONT_SIZE, None)
+    }
+
+    /// Render dengan ukuran em kustom (padanan `font_size=` ManimCE).
+    pub fn with_font_size(tex: &str, font_size: f32, color: Rgba) -> Result<Self, MathError> {
+        Self::render_with(tex, color, font_size, None)
+    }
+
+    /// Render dengan custom font (padanan `font=` ManimCE):
+    /// `FontSpec::new("DejaVu Sans").bold()`, atau path file langsung.
+    /// Fallback chain: font spec -> font default sistem -> builtin.
+    pub fn with_font_spec(tex: &str, spec: &FontSpec, color: Rgba) -> Result<Self, MathError> {
+        let stack = FontStack::from_spec(spec);
+        Self::render_with(
+            tex,
+            color,
+            DEFAULT_FONT_SIZE,
+            Some(std::sync::Arc::new(stack)),
+        )
+    }
+
+    fn render_with(
+        tex: &str,
+        color: Rgba,
+        font_size: f32,
+        font: Option<std::sync::Arc<dyn crate::glyphfont::GlyphFont>>,
+    ) -> Result<Self, MathError> {
+        let renderer = match font {
+            Some(f) => ReMathRenderer::new(f),
+            None => ReMathRenderer::new(std::sync::Arc::new(MathFont::with_default_font())),
+        };
+        let renderer = renderer.with_font_size(font_size);
         let rendered = renderer.render(&MathSource::Latex(tex.to_string()))?;
         let family = rendered.to_vmobject_family(color);
 
@@ -41,7 +73,10 @@ impl MathTex {
         let c = vm.center();
         vm.shift(-c);
 
-        Ok(Self { vm, source: tex.to_string() })
+        Ok(Self {
+            vm,
+            source: tex.to_string(),
+        })
     }
 
     /// Ambil VMobject (untuk scene.add / animasi).
@@ -113,5 +148,43 @@ mod tests {
     fn tex_family_per_glyph() {
         let v = tex_family("ab", Rgba::WHITE);
         assert_eq!(v.submobjects.len(), 2, "2 huruf = 2 submobject");
+    }
+
+    #[test]
+    fn mathtex_font_size_scales() {
+        let small = MathTex::with_font_size("1+2", 0.3, Rgba::WHITE).unwrap();
+        let big = MathTex::with_font_size("1+2", 1.2, Rgba::WHITE).unwrap();
+        assert!(
+            big.vm.width() > small.vm.width() * 2.0,
+            "font_size harus menskalakan lebar: {} vs {}",
+            big.vm.width(),
+            small.vm.width()
+        );
+    }
+
+    #[test]
+    fn mathtex_custom_font_spec() {
+        // pakai builtin stack (spec tak mungkin resolve di semua sistem
+        // CI) — hasil tetap harus ter-render via fallback chain.
+        let spec = FontSpec::new("NoSuchFontFamilyXYZ");
+        let m = MathTex::with_font_spec("x^2", &spec, Rgba::WHITE)
+            .expect("fallback chain harus menyelamatkan render");
+        assert!(m.len() >= 2, "x^2 = minimal 2 glyph, dapat {}", m.len());
+    }
+
+    #[test]
+    fn mathtex_matrix_renders() {
+        let m = MathTex::new(r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}")
+            .expect("matrix render gagal");
+        assert!(m.len() >= 6, "matrix minimal 4 glyph + paren: {}", m.len());
+    }
+
+    #[test]
+    fn mathtex_katex_source() {
+        let r = ReMathRenderer::builtin_only();
+        let rendered = r
+            .render(&MathSource::Katex(r"\hat{x}".to_string()))
+            .expect("katex accent gagal");
+        assert!(rendered.layout.glyph_count() >= 2, "base + accent mark");
     }
 }

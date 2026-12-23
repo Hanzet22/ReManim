@@ -1,7 +1,7 @@
 //! Mobject — "mathematical object", padanan `manim.mobject.mobject.Mobject`.
 
 use crate::bezier::CubicBezier;
-use crate::point::{FRAME_HEIGHT, FRAME_WIDTH, Point3D};
+use crate::point::{Point3D, FRAME_HEIGHT, FRAME_WIDTH};
 use glam::Vec4;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -13,12 +13,42 @@ pub struct Rgba {
 }
 
 impl Rgba {
-    pub const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
-    pub const BLACK: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
-    pub const YELLOW: Rgba = Rgba { r: 1.0, g: 0.9, b: 0.2, a: 1.0 };
-    pub const BLUE: Rgba = Rgba { r: 0.3, g: 0.6, b: 1.0, a: 1.0 };
-    pub const RED: Rgba = Rgba { r: 0.9, g: 0.3, b: 0.3, a: 1.0 };
-    pub const GREEN: Rgba = Rgba { r: 0.4, g: 0.9, b: 0.5, a: 1.0 };
+    pub const WHITE: Rgba = Rgba {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+    };
+    pub const BLACK: Rgba = Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    };
+    pub const YELLOW: Rgba = Rgba {
+        r: 1.0,
+        g: 0.9,
+        b: 0.2,
+        a: 1.0,
+    };
+    pub const BLUE: Rgba = Rgba {
+        r: 0.3,
+        g: 0.6,
+        b: 1.0,
+        a: 1.0,
+    };
+    pub const RED: Rgba = Rgba {
+        r: 0.9,
+        g: 0.3,
+        b: 0.3,
+        a: 1.0,
+    };
+    pub const GREEN: Rgba = Rgba {
+        r: 0.4,
+        g: 0.9,
+        b: 0.5,
+        a: 1.0,
+    };
 
     pub fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
@@ -168,7 +198,12 @@ impl VMobject {
             .as_chunks::<{ Self::POINTS_PER_CURVE }>()
             .0
             .iter()
-            .map(|c| CubicBezier { p0: c[0], p1: c[1], p2: c[2], p3: c[3] })
+            .map(|c| CubicBezier {
+                p0: c[0],
+                p1: c[1],
+                p2: c[2],
+                p3: c[3],
+            })
             .collect()
     }
 
@@ -179,7 +214,11 @@ impl VMobject {
     /// Jumlah kurva seluruh family (self + descendants, DFS).
     pub fn family_curve_count(&self) -> usize {
         self.num_curves()
-            + self.submobjects.iter().map(|s| s.family_curve_count()).sum::<usize>()
+            + self
+                .submobjects
+                .iter()
+                .map(|s| s.family_curve_count())
+                .sum::<usize>()
     }
 
     /// Apakah path tertutup (anchor awal == anchor akhir).
@@ -472,6 +511,54 @@ impl VMobject {
         for sub in &mut self.submobjects {
             sub.scale_opacity(f);
         }
+    }
+
+    /// Rotasi seluruh family di bidang layar (sumbu z) terhadap
+    /// center family — padanan `Rotate(mobj, angle)` (untuk 2D).
+    pub fn rotate_about_center(&mut self, angle: f32) -> &mut Self {
+        let c = self.center();
+        self.rotate_about(angle, c)
+    }
+
+    /// Rotasi di bidang layar terhadap titik sembarang.
+    pub fn rotate_about(&mut self, angle: f32, origin: Point3D) -> &mut Self {
+        self.apply_points_family(&mut |p: Point3D| {
+            let d = p - origin;
+            let (s, c) = angle.sin_cos();
+            Point3D::new(
+                origin.x + d.x * c - d.y * s,
+                origin.y + d.x * s + d.y * c,
+                p.z,
+            )
+        })
+    }
+
+    /// Terapkan fungsi ke semua titik seluruh family (padanan
+    /// `apply_points_function` Manim).
+    pub fn apply_points_family(&mut self, f: &mut impl FnMut(Point3D) -> Point3D) -> &mut Self {
+        for p in &mut self.points {
+            *p = f(*p);
+        }
+        for sub in &mut self.submobjects {
+            sub.apply_points_family(f);
+        }
+        self
+    }
+
+    /// Salinan dengan semua titik family dimetakan (tanpa mengubah self).
+    pub fn mapped(&self, f: impl Fn(Point3D) -> Point3D) -> VMobject {
+        fn map_rec(v: &mut VMobject, f: &mut impl FnMut(Point3D) -> Point3D) {
+            for p in &mut v.points {
+                *p = f(*p);
+            }
+            for sub in &mut v.submobjects {
+                map_rec(sub, f);
+            }
+        }
+        let mut out = self.clone();
+        let mut fm = f;
+        map_rec(&mut out, &mut fm);
+        out
     }
 }
 
