@@ -6,12 +6,21 @@
 //! - `math [formula] [out.png]`    : render formula LaTeX/KaTeX/MathML jadi PNG
 //! - `text [string] [out.png]`     : render teks biasa jadi PNG (multi-baris via \n)
 //! - `formula`                     : demo scene MathTex + Write animation
+//! - `matrix [out.png]`            : demo matriks pmatrix + cases + determinant
+//! - `3d [out.png]`                : demo scene 3D (axes + sphere + cube) via kamera orbit
+//! - `orbit [out.mp4]`             : orbit kamera mengelilingi sphere -> MP4
+//! - `morph [out.mp4]`             : demo morph rectangle -> circle 3 detik (TransformMatchingShapes)
+//! - `font <family> [text] [out.png]` : demo custom font (FontSpec + fallback chain)
+//! - `latex-external [formula] [out.png]` : compile via LaTeX eksternal (latex+dvipng)
 //! - `version`                     : info versi
 
 use remanim_core::mobject::Rgba;
-use remanim_core::point::{DOWN, Point3D, UP};
+use remanim_core::point::{Point3D, DOWN, UP};
 use remanim_core::shapes::{circle, square};
-use remanim_math::{MathSource, MathTextRenderer, MathTex, ReMathRenderer, TextRenderer};
+use remanim_core::three::{box3d, dot3d, sphere, three_d_axes, Camera3D};
+use remanim_math::{
+    ExternalLatex, FontSpec, MathSource, MathTex, MathTextRenderer, ReMathRenderer, TextRenderer,
+};
 use remanim_render::{FrameSize, RasterRenderer, VideoWriter};
 use remanim_scene::animation::builders;
 use remanim_scene::Scene;
@@ -22,16 +31,35 @@ fn main() {
     match args.first().map(|s| s.as_str()) {
         Some("demo") => cmd_demo(),
         Some("render") => cmd_render(args.get(1).map(|s| s.as_str())),
-        Some("math") => cmd_math(args.get(1).map(|s| s.as_str()), args.get(2).map(|s| s.as_str())),
-        Some("text") => cmd_text(args.get(1).map(|s| s.as_str()), args.get(2).map(|s| s.as_str())),
+        Some("math") => cmd_math(
+            args.get(1).map(|s| s.as_str()),
+            args.get(2).map(|s| s.as_str()),
+        ),
+        Some("text") => cmd_text(
+            args.get(1).map(|s| s.as_str()),
+            args.get(2).map(|s| s.as_str()),
+        ),
         Some("formula") => cmd_formula(),
+        Some("matrix") => cmd_matrix(args.get(1).map(|s| s.as_str())),
+        Some("3d") => cmd_3d(args.get(1).map(|s| s.as_str())),
+        Some("orbit") => cmd_orbit(args.get(1).map(|s| s.as_str())),
+        Some("morph") => cmd_morph(args.get(1).map(|s| s.as_str())),
+        Some("font") => cmd_font(
+            args.get(1).map(|s| s.as_str()),
+            args.get(2).map(|s| s.as_str()),
+            args.get(3).map(|s| s.as_str()),
+        ),
+        Some("latex-external") => cmd_latex_external(
+            args.get(1).map(|s| s.as_str()),
+            args.get(2).map(|s| s.as_str()),
+        ),
         Some("version") | Some("--version") | Some("-V") => cmd_version(),
         _ => help(),
     }
 }
 
 fn help() {
-    println!("remanim v1.0.1 — port gabungan ManimCE + ManimGL ke Rust");
+    println!("remanim — port gabungan ManimCE + ManimGL ke Rust");
     println!();
     println!("Pemakaian:");
     println!("  remanim demo                    render 3 frame PNG demo scene");
@@ -40,11 +68,19 @@ fn help() {
     println!("                                  (mulai dengan '<' = MathML, default LaTeX)");
     println!("  remanim text [string] [out.png] render teks biasa jadi PNG");
     println!("  remanim formula                 demo scene MathTex + Write animation");
+    println!("  remanim matrix [out.png]        demo matriks (pmatrix + cases + determinant)");
+    println!("  remanim 3d [out.png]            demo scene 3D: axes + sphere + cube + arrow");
+    println!("  remanim orbit [out.mp4]         orbit kamera mengelilingi sphere (MP4)");
+    println!("  remanim morph [out.mp4]         morph rectangle -> circle 3 detik (MP4)");
+    println!("  remanim font <family> [text] [out.png]");
+    println!("                                  render dengan custom font (nama/path + fallback)");
+    println!("  remanim latex-external [formula] [out.png]");
+    println!("                                  compile via LaTeX eksternal (latex + dvipng)");
     println!("  remanim version                 info versi");
 }
 
 fn cmd_version() {
-    println!("remanim v1.0.1");
+    println!("remanim v{}", env!("CARGO_PKG_VERSION"));
     println!("crates: remanim-core, remanim-math, remanim-render, remanim-scene, remanim-cli");
 }
 
@@ -254,5 +290,215 @@ fn cmd_formula() {
             .save_png(&mobjects, Path::new(name))
             .expect("render gagal");
         println!("rendered {name} (t={t}s)");
+    }
+}
+
+/// Demo matriks: pmatrix 2x2 + cases + determinant vmatrix, di-render
+/// berdampingan — padanan MathTex(r"\begin{pmatrix}...").
+fn cmd_matrix(out: Option<&str>) {
+    std::fs::create_dir_all("output").ok();
+    let out_path = out.unwrap_or("output/matrix.png");
+
+    let renderer = ReMathRenderer::with_default_font();
+    let sources: [(&str, MathSource); 3] = [
+        (
+            r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}",
+            MathSource::Latex(r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}".into()),
+        ),
+        (
+            "cases",
+            MathSource::Latex(r"|x| = \begin{cases} x & x \ge 0 \\ -x & x < 0 \end{cases}".into()),
+        ),
+        (
+            "determinan",
+            MathSource::Latex(r"\begin{vmatrix} 2 & 1 \\ 4 & 3 \end{vmatrix}".into()),
+        ),
+    ];
+
+    let mut vms = Vec::new();
+    for (i, (label, src)) in sources.iter().enumerate() {
+        match renderer.render(src) {
+            Ok(rendered) => {
+                let mut group = rendered.to_vmobjects(Rgba::WHITE);
+                let (dx, dy) = rendered.center_offset();
+                for v in group.iter_mut() {
+                    v.shift(Point3D::new(dx, dy - i as f32 * 2.2, 0.0));
+                }
+                vms.extend(group);
+                println!("  {label}: {} glyph", rendered.layout.glyph_count());
+            }
+            Err(e) => {
+                eprintln!("parse {label} gagal: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    let px = RasterRenderer::new(FrameSize::hd());
+    match px.save_png(&vms, Path::new(out_path)) {
+        Ok(()) => println!("matrix -> {out_path}"),
+        Err(e) => {
+            eprintln!("render gagal: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Scene 3D demo: ThreeDAxes + Sphere + Cube + Dot3D dari kamera default.
+fn scene_3d() -> Vec<remanim_core::mobject::VMobject> {
+    let axes = three_d_axes(10.0, 8.0, 6.0, 3.0);
+    let ball = sphere(Point3D::new(-2.5, 0.5, 0.0), 1.5, 10, 16, Rgba::BLUE);
+    let cube = box3d(Point3D::new(2.5, 0.0, 0.0), 2.2, 2.2, 2.2, Rgba::RED);
+    let dot = dot3d(Point3D::new(0.0, 2.0, 1.5), 0.25, Rgba::YELLOW);
+    vec![axes, ball, cube, dot]
+}
+
+fn cmd_3d(out: Option<&str>) {
+    std::fs::create_dir_all("output").ok();
+    let out_path = out.unwrap_or("output/3d.png");
+    let camera = Camera3D::default();
+    let px = RasterRenderer::new(FrameSize::hd());
+    let objs = scene_3d();
+    match px.save_png_3d(&objs, &camera, Path::new(out_path)) {
+        Ok(()) => println!(
+            "3d -> {out_path} (theta={:.1}°, phi={:.1}°, distance={}, perspective)",
+            camera.theta.to_degrees(),
+            camera.phi.to_degrees(),
+            camera.distance
+        ),
+        Err(e) => {
+            eprintln!("render 3d gagal: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Orbit kamera mengelilingi sphere (60 frame @ 30fps = 2 detik).
+fn cmd_orbit(out: Option<&str>) {
+    std::fs::create_dir_all("output").ok();
+    let out_path = out.unwrap_or("output/orbit.mp4");
+    let fps = 30u32;
+    let frames_n = 60;
+    let ball = sphere(Point3D::ZERO, 2.0, 10, 16, Rgba::BLUE);
+    let axes = three_d_axes(9.0, 7.0, 5.0, 2.5);
+    let px = RasterRenderer::new(FrameSize::low());
+    let mut png_frames = Vec::with_capacity(frames_n);
+    for i in 0..frames_n {
+        let t = i as f32 / frames_n as f32;
+        let mut cam = Camera3D::default();
+        cam.rotate_camera(t * std::f32::consts::TAU, 0.0);
+        png_frames.push(px.render_png_bytes_3d(&[axes.clone(), ball.clone()], &cam));
+        if (i + 1) % 15 == 0 {
+            println!(
+                "  frame {}/{} selesai (theta={:.0}°)",
+                i + 1,
+                frames_n,
+                t * 360.0
+            );
+        }
+    }
+
+    let writer = VideoWriter {
+        fps,
+        ..Default::default()
+    };
+    match writer.encode_png_frames(&png_frames, Path::new(out_path)) {
+        Ok(p) => println!("orbit video: {} (2.0s)", p.display()),
+        Err(e) => {
+            eprintln!("gagal encode: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Demo morph 3 detik: rectangle -> circle pakai TransformMatchingShapes,
+/// plus Indicate di akhir — homage ke branch test/three-second-rectangle-circle-morph.
+fn cmd_morph(out: Option<&str>) {
+    std::fs::create_dir_all("output").ok();
+    let out_path = out.unwrap_or("output/morph.mp4");
+    let fps = 30u32;
+
+    let mut rect = remanim_core::shapes::rectangle(5.0, 3.0);
+    rect.stroke_color = Rgba::YELLOW;
+    rect.stroke_width = 6.0;
+    rect.fill_color = Rgba::YELLOW;
+    rect.fill_opacity = 0.3;
+
+    let mut target = circle(Point3D::ZERO, 2.0);
+    target.stroke_color = Rgba::BLUE;
+    target.stroke_width = 6.0;
+    target.fill_color = Rgba::BLUE;
+    target.fill_opacity = 0.3;
+
+    let mut scene = Scene::new();
+    scene.add(rect.clone());
+    // 3 detik morph (padanan test lama: three-second rectangle->circle)
+    scene.play(builders::transform_matching_shapes(0, target.clone()));
+    scene.play(builders::indicate(0));
+    scene.play(builders::unwrite(0));
+
+    let total = scene.total_duration();
+    let n_frames = (total * fps as f32).ceil() as usize;
+    println!("morph: {total:.1}s @ {fps}fps = {} frame", n_frames + 1);
+    let px = RasterRenderer::new(FrameSize::low());
+    let mut png_frames = Vec::with_capacity(n_frames + 1);
+    for i in 0..=n_frames {
+        let t = i as f32 / fps as f32;
+        let mobjects = scene.mobjects_at_time(t);
+        png_frames.push(px.render_png_bytes(&mobjects));
+    }
+    let writer = VideoWriter::default();
+    match writer.encode_png_frames(&png_frames, Path::new(out_path)) {
+        Ok(p) => println!("morph video: {}", p.display()),
+        Err(e) => {
+            eprintln!("gagal encode: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Demo custom font: `remanim font "DejaVu Sans" "Teks" out.png`.
+/// Family bisa nama sistem atau path file; fallback chain aktif.
+fn cmd_font(family: Option<&str>, text: Option<&str>, out: Option<&str>) {
+    let family = family.unwrap_or("DejaVu Sans");
+    let text = text.unwrap_or("ReManim Custom Font");
+    let out_path = out.unwrap_or("output/font.png");
+
+    let spec = FontSpec::new(family);
+    let tr = TextRenderer::with_font(&spec);
+    let mut vm = tr.render(text, Rgba::WHITE);
+    let (dx, dy) = tr.center_offset(text);
+    vm.shift(Point3D::new(dx, dy, 0.0));
+
+    std::fs::create_dir_all("output").ok();
+    let px = RasterRenderer::new(FrameSize::hd());
+    match px.save_png(&[vm], Path::new(out_path)) {
+        Ok(()) => println!("font '{family}' -> {out_path}"),
+        Err(e) => {
+            eprintln!("render gagal: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Compile via LaTeX eksternal (latex + dvipng), fallback presisi penuh.
+fn cmd_latex_external(formula: Option<&str>, out: Option<&str>) {
+    let formula = formula.unwrap_or(r"\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}");
+    let out_path = out.unwrap_or("output/external_latex.png");
+
+    let ext = ExternalLatex::new();
+    if !ext.available() {
+        eprintln!("latex/dvipng tidak ditemukan di PATH.");
+        eprintln!(
+            "Install TeX (mis. `apt install texlive texlive-latex-extra dvipng`) lalu coba lagi."
+        );
+        std::process::exit(1);
+    }
+    match ext.compile_png(formula, Path::new(out_path)) {
+        Ok(p) => println!("latex-external -> {} (dpi={})", p.display(), ext.dpi),
+        Err(e) => {
+            eprintln!("compile gagal: {e}");
+            std::process::exit(1);
+        }
     }
 }
