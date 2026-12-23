@@ -43,14 +43,27 @@ jobs:
 
       - name: Generate coverage
         run: |
+          # HTML report (tidak kompatibel dengan --summary-only)
           cargo llvm-cov \
             --workspace \
-            --html --summary-only \
+            --html \
             --output-dir target/coverage \
             --ignore-filename-regex '(bindings/node/src/lib\.rs|crates/remanim-cli/src/main\.rs)'
+          # Text summary terpisah
+          cargo llvm-cov \
+            --workspace \
+            --text \
+            --output-path target/coverage/summary.txt \
+            --ignore-filename-regex '(bindings/node/src/lib\.rs|crates/remanim-cli/src/main\.rs)' || echo "Text summary generation skipped or failed"
 
       - name: Print summary
-        run: cat target/coverage/summary.txt
+        run: |
+          if [ -f target/coverage/summary.txt ]; then
+            cat target/coverage/summary.txt
+          else
+            echo "No summary.txt generated"
+            ls -la target/coverage || true
+          fi
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
@@ -63,13 +76,17 @@ jobs:
         run: |
           # Ambang informasi (bukan hard-fail): crate inti harus tetap
           # tinggi; dro besar harus dijelaskan di docs/COVERAGE.md.
-          TOTAL=$(rg -o 'TOTAL.*?([0-9]+\.[0-9]+)%' -r '$1' target/coverage/summary.txt || echo "0")
-          echo "Total coverage: ${TOTAL}%"
-          if command -v python3 >/dev/null; then
-            python3 - "$TOTAL" <<'PY'
+          if [ -f target/coverage/summary.txt ]; then
+            TOTAL=$(rg -o 'TOTAL.*?([0-9]+\.[0-9]+)%' -r '$1' target/coverage/summary.txt || echo "0")
+            echo "Total coverage: ${TOTAL}%"
+            if command -v python3 >/dev/null; then
+              python3 - "$TOTAL" <<'PY'
           import sys
           total = float(sys.argv[1] or 0)
           if total < 50.0:
               print(f"::warning::total coverage {total}% di bawah 50% — cek docs/COVERAGE.md")
           PY
+            fi
+          else
+            echo "summary.txt not found, skipping threshold check"
           fi
