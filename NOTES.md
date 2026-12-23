@@ -135,11 +135,103 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - [x] MathTex/Tex mobject + Write per-glyph animation
 - [x] pointwise interpolation + wiggle/there_and_back_with_pause rate functions
 - [x] NOTICE / ATTRIBUTIONS / THIRD-PARTY-NOTICE + selaraskan license metadata Cargo
-- [ ] Mode interaktif ala ManimGL (winit + wgpu)
-- [ ] Binding NPM (napi-rs)
-- [ ] Binding JSR (wasm-bindgen)
+- [x] Sistem 3D (kamera orbit, surface/sphere/cube/prism/axes + shading) — Fase 7
+- [x] Morphing engine (TransformMatchingTex/Shapes, keluarga Transform) — Fase 7
+- [x] Animation lanjutan + timeline berjendela (LaggedStart/Succession/Group) — Fase 7
+- [x] Ekspansi math (matrix envs, 150+ simbol, KaTeX errors, mtable) — Fase 7
+- [x] Custom font API (FontSpec/FontManager/FontStack, font=, weight/slant) — Fase 7
+- [x] Coverage: docs/COVERAGE.md + CI cargo-llvm-cov — Fase 7
+- [x] Binding NPM (napi-rs) — subset portable diperluas 1.0.2
+- [x] Binding JSR — subset portable diperluas 1.0.2
+- [ ] Mode interaktif ala ManimGL (winit + wgpu) — Excluded, lihat docs/COVERAGE.md
 
 ## Catatan Pengembangan
 - Branch utama: `main`
 - Branch pengembangan aktif: `dev/rust-core`
-- Update terakhir: 2026-12-20
+- Update terakhir: 2026-12-23
+
+## Progress Fase 7 (2026-12-23) — Port 3D + Morphing + Animation lanjutan + Coverage (v1.0.2)
+
+### Sistem 3D (core::three) — port ManimGL/CE
+- `Camera3D`: orbit theta/phi/distance/focal_point/zoom, proyeksi
+  orthographic + perspective (clamp anti-pole & anti-div-0),
+  `rotate_camera/zoom_by/pan`, `depth_of_point`, `mean_depth` family
+- 3D mobjects: `three_d_axes` (ThreeDAxes), `surface` (parametric),
+  `sphere`, `torus`, `box3d`/`cube`, `prism`, `dot3d`, `line3d`,
+  `arrow3d` (tip proporsional panjang garis)
+- Flat shading lambert CPU per-quad + depth sorting painter's algorithm
+- Renderer 3D: `render_pixmap_3d` / `render_png_bytes_3d` / `save_png_3d`
+- CLI: `3d` (PNG), `orbit` (MP4 2.0s, diverifikasi ffprobe)
+
+### Timeline & animation lanjutan (scene)
+- **Bug fix timeline**: animasi yang belum mulai TIDAK lagi mengganti
+  state (regresi: `not_started_animation_does_not_touch_state`); lama
+  `animation::tests::timeline_order` gagal di MAIN karena ini
+- Timeline berjendela: `compile_timeline` -> `TimelineEntry{start,dur}`
+  + `build_frame`/`FrameState{mobjects, overlays}`
+- Group: `AnimationGroup` (paralel), `Succession`, `LaggedStart`
+  (`lag_ratio`, durasi auto), nested expansion rekursif
+- Animasi baru: Write, Unwrite, DrawBorderThenFill, Indicate, Flash
+  (overlay), FocusOn (overlay), Circumscribe (overlay), ApplyWave,
+  Rotate, ScaleInPlace, Shift, MoveToTarget, Restore, ReplacementTransform,
+  TransformFromCopy, CrossFade
+
+### Morphing engine (scene::morph) — port transform_matching_parts 3b1b
+- `MorphMatch::sequential` (tex: pairing per-glyph) & `::geometric`
+  (shapes: greedy skor kemiripan closedness+jumlah kurva+aspek − jarak)
+- `morph_frame`: pasangan morph, only_a fade-out, only_b fade-in;
+  endpoint p=0/p=1 = sumber/target utuh
+- `TransformMatchingTex` & `TransformMatchingShapes` di enum Animation
+- CLI: `morph` — rectangle->circle 3 detik + Indicate + Unwrite (MP4 4.5s)
+
+### Math stack (math)
+- Parser LaTeX: error terstruktur berposisi (`LatexError{message,position,command}`)
+- Environment matriks matrix/pmatrix/bmatrix/Bmatrix/vmatrix/cases/array
+  (parser cell & \\) + layout grid rata kolom + delimiter paren/bracket/
+  brace/cases/bar (poliline stylized)
+- `MathNode::Root` (\sqrt[n]) + `MathNode::Over` (accent \hat \bar \dot
+  \ddot \tilde \vec; ASCII + combining) + `\mathbb` double-struck
+- Simbol: 150+ mapping baru (greek lengkap, operator biner, relasi,
+  big-ops, panah, logika, himpunan, huruf khusus)
+- MathML: mtable/mtr/mtd -> Matrix, mroot, mover (munder partial),
+  mphantom, maction, mathvariant="normal"
+- KaTeX error gaya KaTeX: `KaTeXError{kind,command,position,suggestions}`
+  + saran Levenshtein atas KNOWN_COMMANDS + warning double-superscript
+- External LaTeX: `ExternalLatex` (latex+dvipng subprocess, template
+  standalone, log tail pada error) — fallback presisi penuh
+- Font API: `FontSpec{family,weight,slant}`, `resolve_font_path`
+  (path langsung atau pencarian /usr/share/fonts + $REMANIM_FONT_DIRS +
+  ~/.fonts, scoring variant bold/italic/oblique), `FontManager` cache
+  (Mutex<HashMap>), `FontStack` chain (spec -> default -> builtin -> tofu)
+- `MathTex::with_font_spec/with_font_size`, `TextRenderer::with_font/
+  with_line_spacing` (TextLayout menyimpan line_spacing)
+- Builtin font: glyph accent baru (^ ~ _ macron dot dieresis arrow)
+- CLI: `matrix` (pmatrix+cases+vmatrix), `font` (custom font demo),
+  `latex-external` (compile via TeX eksternal)
+
+### Distribusi 3 registry — sinkron 1.0.2
+- Versi workspace + bindings/node + npm + jsr -> 1.0.2 (1.0.0/1.0.1
+  immutable di npm; rilis expanded API sinkron bernomor 1.0.2)
+- bindings/node (napi): +14 fungsi baru — there_and_back_with_pause,
+  lagged_start_times, camera_project, camera_depth, surface/sphere/torus/
+  cube counts, align_curve_count, latex_glyph_count, mathml_glyph_count,
+  latex_matrix_info (+ test di Rust side)
+- JSR (pure TS, dependency-free): +17 fungsi baru — timing lagged,
+  cameraProject/cameraDepth (port math kamera), konstanta 3D,
+  spherePoint/torusPoint, scanner struktur LaTeX (parser subset lengkap
+  dengan matriks) & MathML — diverifikasi via Node type-stripping
+- npm: index.d.ts + index.js + smoke test guarded (binary lama tetap lolos)
+
+### Coverage
+- `docs/COVERAGE.md`: matriks paritas ManimCE vs ManimGL vs ReManim
+  (Ported/Partial/Excluded) per 10 wilayah + exclusions eksplisit +
+  pemetaan test per fitur
+- CI baru `.github/workflows/coverage.yml`: cargo-llvm-cov --workspace
+  (HTML artifact + summary + guard informatif >= 50%)
+- README: tabel kemampuan JS diperbarui + section Coverage + contoh CLI baru
+
+### Verifikasi end-to-end
+- 179+ unit test hijau (`cargo test --workspace`)
+- MP4: demo 3.4s, orbit 2.0s, morph 4.5s (ffprobe verified)
+- PNG demo: 3d.png (sphere/cube/axes shaded), matrix.png (paren/brace/bar),
+  font.png (DejaVu via FontSpec)
