@@ -102,6 +102,12 @@ jobs:
           format: sarif
           output: bearer.sarif
           exit-code: 0
+      - name: Normalize Bearer SARIF
+        if: always() && hashFiles('bearer.sarif') != ''
+        run: |
+          jq '.runs = ((.runs // []) | map(.results = (if (.results | type) == "array" then .results else [] end)))' bearer.sarif > bearer.normalized.sarif
+          mv bearer.normalized.sarif bearer.sarif
+          jq -e '.runs | type == "array" and all(.[]; (.results | type) == "array")' bearer.sarif > /dev/null
       - name: Upload Bearer results
         if: always() && hashFiles('bearer.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
