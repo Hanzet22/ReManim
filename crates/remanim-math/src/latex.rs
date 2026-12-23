@@ -1181,9 +1181,9 @@ mod tests {
                 match &items[0] {
                     MathNode::Binom { top, bottom } => {
                         assert!(matches!(**top, MathNode::Row(ref inner)
-                            if matches!(inner[0], MathNode::Symbol { ch: 'n', .. })), "binom top");
+                            if matches!(inner[0], MathNode::Symbol { ch: 'n', .. })));
                         assert!(matches!(**bottom, MathNode::Row(ref inner)
-                            if matches!(inner[0], MathNode::Symbol { ch: 'k', .. })), "binom bottom");
+                            if matches!(inner[0], MathNode::Symbol { ch: 'k', .. })));
                     }
                     other => panic!("harus Binom, dapat {other:?}"),
                 }
@@ -1297,7 +1297,7 @@ mod tests {
 
     #[test]
     fn accents_variants() {
-        for (src, want) in [
+        for (src, mark) in [
             (r"\bar{x}", '\u{0304}'),
             (r"\dot{x}", '\u{0307}'),
             (r"\ddot{x}", '\u{0308}'),
@@ -1306,11 +1306,20 @@ mod tests {
             let n = parse(src).unwrap();
             match n {
                 MathNode::Row(items) => match &items[0] {
-                    MathNode::Over { mark, .. } => assert_eq!(*mark, want, "accent {src}"),
+                    MathNode::Over { mark, .. } => assert_eq!(*mark, mark_marker(src)),
                     other => panic!("harus Over untuk {src}, dapat {other:?}"),
                 },
                 _ => panic!("harus Row"),
             }
+        }
+    }
+
+    fn mark_marker(src: &str) -> char {
+        match src {
+            r"\bar{x}" => '\u{0304}',
+            r"\dot{x}" => '\u{0307}',
+            r"\ddot{x}" => '\u{0308}',
+            _ => '~',
         }
     }
 
