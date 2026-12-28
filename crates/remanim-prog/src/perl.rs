@@ -9,11 +9,6 @@
 //! - **parse**: `ProgOutput::guess` — baris terakhir non-kosong stdout
 //!   ditebak sebagai angka, bool, list `[1, 2, 3]`, atau teks.
 //!
-//! Contoh yang ter-parse bersih:
-//! - `print 6*7;`                -> `ProgValue::Number(42.0)`
-//! - `print 10/4;`               -> `ProgValue::Number(2.5)`
-//! - `print "halo";`             -> `ProgValue::Text("halo")`
-//!
 //! Error runtime (`die`, syntax error) -> `ProgError::Runtime`
 //! dengan stderr ter-truncasi. Program tanpa tool -> `ToolNotFound`.
 
