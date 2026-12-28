@@ -1,6 +1,8 @@
 //! Test pipeline math. (Dipecah dari pipeline.rs — verbatim.)
 
 use super::*;
+use crate::layout::LayoutElem;
+use remanim_core::mobject::Rgba;
 
 fn renderer() -> ReMathRenderer {
     ReMathRenderer::builtin_only()
