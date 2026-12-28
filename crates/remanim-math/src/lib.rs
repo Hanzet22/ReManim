@@ -15,7 +15,7 @@
 //!
 //! let r = ReMathRenderer::with_default_font();
 //! let rendered = r.render(&MathSource::Latex(r"x^2 + y^2 = z^2".into())).unwrap();
-//! let vms = rendered.to_vmobjects(remanim_core::mobject::Rgba::WHITE);
+//! let vms = rendered.to_vmobjects(reanim_core::mobject::Rgba::WHITE);
 //! ```
 
 pub mod error;
@@ -39,6 +39,9 @@ pub use katex::{KaTeXError, KaTeXErrorKind, KaTeXWarning};
 pub use latex::{LatexError, KNOWN_COMMANDS};
 pub use layout::{Layout, LayoutElem};
 pub use mathtex::{tex, tex_family, MathTex};
-pub use node::{MathNode, MatrixDelim, SymbolClass};
+pub use node::{
+    MathNode, MatrixDelim, SymbolClass, MARK_BOXED, MARK_HPHANTOM, MARK_OVERBRACE,
+    MARK_OVERLINE_RULE, MARK_PHANTOM, MARK_UNDERBRACE, MARK_UNDERLINE_RULE, MARK_VPHANTOM,
+};
 pub use pipeline::{MathSource, MathTextRenderer, ReMathRenderer, RenderedMath, DEFAULT_FONT_SIZE};
 pub use text::{TextLayout, TextRenderer, DEFAULT_TEXT_SIZE};
