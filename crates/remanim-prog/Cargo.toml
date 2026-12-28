@@ -1,0 +1,13 @@
+[package]
+name = "remanim-prog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "Bridges program matematika eksternal (Haskell, J, K, Lean, Pascal, Perl) untuk ReManim"
+
+[dependencies]
+remanim-core = { version = "1.0.3", path = "../remanim-core" }
+remanim-math = { version = "1.0.3", path = "../remanim-math" }
+thiserror = { workspace = true }
