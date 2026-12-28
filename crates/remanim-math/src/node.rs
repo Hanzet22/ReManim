@@ -10,6 +10,10 @@ pub enum SymbolClass {
     Letter,
     /// Angka.
     Digit,
+    /// Huruf tebal upright (hasil `\mathbf`) — tanpa italic.
+    BoldLetter,
+    /// Angka tebal (hasil `\mathbf{1}`).
+    BoldDigit,
     /// Operator biner (+, -, ×, ±).
     Operator,
     /// Relasi (=, <, ≤, ≈).
@@ -22,22 +26,22 @@ pub enum SymbolClass {
     Punct,
     /// Lainnya (termasuk teks).
     Other,
-    /// Huruf bold (`\mathbf`) — upright + flag bold di pipeline.
-    BoldLetter,
-    /// Angka bold (`\mathbf{1}`).
-    BoldDigit,
 }
 
-/// Marker dekorasi (di private-use/brace Unicode) — dipakai pipeline untuk
-/// menggambar brace/rule/box/phantom di posisi Over.
-pub const MARK_OVERBRACE: char = '\u{23DE}';
-pub const MARK_UNDERBRACE: char = '\u{23DF}';
-pub const MARK_OVERLINE_RULE: char = '\u{E000}';
-pub const MARK_UNDERLINE_RULE: char = '\u{E001}';
-pub const MARK_BOXED: char = '\u{E002}';
-pub const MARK_PHANTOM: char = '\u{E003}';
-pub const MARK_HPHANTOM: char = '\u{E004}';
-pub const MARK_VPHANTOM: char = '\u{E005}';
+/// Penanda dekorasi khusus untuk field `mark` pada [`MathNode::Over`]
+/// (private-use area — tidak pernah digambar sebagai glyph; layout
+/// menggantinya dengan rule/brace/kotak).
+///
+/// Char accent biasa (`^`, `\u{0304}`, dll.) tetap digambar sebagai
+/// glyph accent seperti sebelumnya.
+pub const MARK_OVERBRACE: char = '\u{23DE}'; // ⏞ — brace di atas base
+pub const MARK_UNDERBRACE: char = '\u{23DF}'; // ⏟ — brace di bawah base
+pub const MARK_OVERLINE_RULE: char = '\u{E000}'; // garis rule di atas base
+pub const MARK_UNDERLINE_RULE: char = '\u{E001}'; // garis rule di bawah base
+pub const MARK_BOXED: char = '\u{E002}'; // kotak border mengelilingi base
+pub const MARK_PHANTOM: char = '\u{E003}'; // cadangkan ruang penuh base
+pub const MARK_HPHANTOM: char = '\u{E004}'; // cadangkan lebar saja
+pub const MARK_VPHANTOM: char = '\u{E005}'; // cadangkan tinggi saja
 
 /// Node tree notasi matematis.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,9 +62,19 @@ pub enum MathNode {
         body: Box<MathNode>,
         index: Box<MathNode>,
     },
-    /// Accent/dekorasi di atas base (padanan `\hat \bar \dot \vec` /
-    /// `mover`). `label` = node tambahan di ATAS mark (untuk label brace
-    /// `\overbrace{}^{}`); `None` untuk accent biasa.
+    /// Dekorasi vertikal pada base (padanan `\hat \bar \dot \vec` /
+    /// `mover`, diperluas jadi node dekorasi umum):
+    /// - accent biasa: `mark` = char accent (`^`, combining macron, dll.),
+    ///   digambar sebagai glyph di atas base.
+    /// - `mark` = salah satu konstanta `MARK_*` (brace/garis/kotak/
+    ///   phantom) — layout menggambar dekorasi khusus:
+    ///   `MARK_OVERBRACE`/`MARK_UNDERBRACE` → brace poliline dengan nub
+    ///   tengah + `label` di luar brace; `MARK_OVERLINE_RULE`/
+    ///   `MARK_UNDERLINE_RULE` → garis rule di atas/bawah base;
+    ///   `MARK_BOXED` → kotak border; `MARK_PHANTOM`/`MARK_HPHANTOM`/
+    ///   `MARK_VPHANTOM` → ruang dicadangkan tanpa menggambar apa pun.
+    /// - `label`: label opsional (`^{...}`/`_{...}` setelah overbrace/
+    ///   underbrace); `None` untuk dekorasi lain.
     Over {
         base: Box<MathNode>,
         mark: char,
