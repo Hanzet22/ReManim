@@ -1,0 +1,25 @@
+[package]
+name = "remanim-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+description = "GPU backends (OpenGL & Vulkan, headless offscreen) untuk ReManim"
+
+[features]
+default = ["opengl"]
+# Headless OpenGL via EGL (FFI raw via libloading) + glow.
+opengl = ["dep:glow", "dep:libloading"]
+# Headless Vulkan via ash (loaded runtime, tanpa link-time libvulkan).
+vulkan = ["dep:ash", "dep:libloading"]
+
+[dependencies]
+remanim-core = { version = "1.0.3", path = "../remanim-core" }
+remanim-render = { version = "1.0.3", path = "../remanim-render" }
+glam = { workspace = true }
+thiserror = { workspace = true }
+tiny-skia = "0.11"
+glow = { version = "0.16", optional = true }
+libloading = { version = "0.8", optional = true }
+ash = { version = "0.38", default-features = false, features = ["loaded"], optional = true }
