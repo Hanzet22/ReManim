@@ -22,7 +22,22 @@ pub enum SymbolClass {
     Punct,
     /// Lainnya (termasuk teks).
     Other,
+    /// Huruf bold (`\mathbf`) — upright + flag bold di pipeline.
+    BoldLetter,
+    /// Angka bold (`\mathbf{1}`).
+    BoldDigit,
 }
+
+/// Marker dekorasi (di private-use/brace Unicode) — dipakai pipeline untuk
+/// menggambar brace/rule/box/phantom di posisi Over.
+pub const MARK_OVERBRACE: char = '\u{23DE}';
+pub const MARK_UNDERBRACE: char = '\u{23DF}';
+pub const MARK_OVERLINE_RULE: char = '\u{E000}';
+pub const MARK_UNDERLINE_RULE: char = '\u{E001}';
+pub const MARK_BOXED: char = '\u{E002}';
+pub const MARK_PHANTOM: char = '\u{E003}';
+pub const MARK_HPHANTOM: char = '\u{E004}';
+pub const MARK_VPHANTOM: char = '\u{E005}';
 
 /// Node tree notasi matematis.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,8 +58,14 @@ pub enum MathNode {
         body: Box<MathNode>,
         index: Box<MathNode>,
     },
-    /// Accent di atas base (padanan `\hat \bar \dot \vec` / `mover`).
-    Over { base: Box<MathNode>, mark: char },
+    /// Accent/dekorasi di atas base (padanan `\hat \bar \dot \vec` /
+    /// `mover`). `label` = node tambahan di ATAS mark (untuk label brace
+    /// `\overbrace{}^{}`); `None` untuk accent biasa.
+    Over {
+        base: Box<MathNode>,
+        mark: char,
+        label: Option<Box<MathNode>>,
+    },
     /// Subscript (padanan `x_i` / `msub`).
     Sub {
         base: Box<MathNode>,
@@ -69,6 +90,15 @@ pub enum MathNode {
     },
     /// Matriks / kasus — padanan `\begin{matrix}...\end{matrix}` /
     /// `mtable`. `rows[i][j]` = cell baris i kolom j.
+    ///
+    /// Environment alignment (`align`, `aligned`, `gather`, `gathered`
+    /// + varian `*`) juga dinormalisasi ke node ini dengan
+    /// `delim: MatrixDelim::None`. Batas (pilihan representasi (a)):
+    /// tiap cell di-CENTER dalam kolomnya — bukan rata-kanan/rata-kiri
+    /// sejati ala TeX pada pasangan kolom `&`. Untuk pola umum
+    /// `f(x) &= x^2` hasilnya cukup mirip karena tanda `=` menempel di
+    /// awal cell kolom kanan; untuk kebutuhan align presisi, perlu node
+    /// terpisah dengan mode perkolom (belum diimplementasikan).
     Matrix {
         rows: Vec<Vec<MathNode>>,
         delim: MatrixDelim,
@@ -186,6 +216,19 @@ mod tests {
             },
         ]);
         assert_eq!(n.class_last(), Some(SymbolClass::Operator));
+    }
+
+    #[test]
+    fn bold_class_variants_and_markers() {
+        assert_eq!(classify('x'), SymbolClass::Letter);
+        // BoldLetter/BoldDigit hanya dihasilkan oleh \mathbf (latex.rs)
+        assert_ne!(SymbolClass::BoldLetter, SymbolClass::Letter);
+        assert_ne!(SymbolClass::BoldDigit, SymbolClass::Digit);
+        // marker dekorasi di private-use / brace Unicode
+        assert_eq!(MARK_OVERBRACE, '\u{23DE}');
+        assert_eq!(MARK_UNDERBRACE, '\u{23DF}');
+        assert_eq!(MARK_BOXED, '\u{E002}');
+        assert_ne!(MARK_PHANTOM, MARK_HPHANTOM);
     }
 
     #[test]
