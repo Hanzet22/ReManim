@@ -128,8 +128,10 @@ impl RenderPipeline {
                 "ukuran frame harus > 0 (dapat {width}x{height})"
             )));
         }
-        let renderer_cpu =
-            remanim_render::RasterRenderer::new(remanim_render::FrameSize { width, height });
+        let renderer_cpu = remanim_render::RasterRenderer::new(remanim_render::FrameSize {
+            width,
+            height,
+        });
 
         let mut gl = None;
         let backend = match choice {
