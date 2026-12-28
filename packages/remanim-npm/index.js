@@ -27,4 +27,9 @@ module.exports = {
   latexGlyphCount: native.latexGlyphCount,
   mathmlGlyphCount: native.mathmlGlyphCount,
   latexMatrixInfo: native.latexMatrixInfo,
+  // v1.0.3 — GPU headless & program matematika
+  gpuBackendNames: native.gpuBackendNames,
+  gpuProbeCount: native.gpuProbeCount,
+  kEvalStr: native.kEvalStr,
+  progLangs: native.progLangs,
 };

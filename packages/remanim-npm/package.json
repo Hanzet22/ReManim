@@ -1,7 +1,7 @@
 {
   "name": "@hg-base-org/remanim",
-  "version": "1.0.2",
-  "description": "Native Node.js geometry and animation primitives for the ReManim Rust engine",
+  "version": "1.0.3",
+  "description": "Native Node.js geometry and animation primitives for the ReManim Rust engine, with headless GPU probing (OpenGL/Vulkan) and embedded K math-program evaluation",
   "license": "AGPL-3.0-only",
   "repository": { "type": "git", "url": "git+https://github.com/Hanzet22/ReManim.git" },
   "homepage": "https://github.com/Hanzet22/ReManim#readme",
