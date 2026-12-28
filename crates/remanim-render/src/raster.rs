@@ -17,7 +17,7 @@ pub use remanim_core::point::{FRAME_HEIGHT, FRAME_WIDTH};
 pub const BACKGROUND: Rgba = Rgba::BLACK;
 
 /// Resolusi frame.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameSize {
     pub width: u32,
     pub height: u32,
@@ -40,6 +40,14 @@ impl FrameSize {
         }
     }
 
+    /// 3840x2160 (4K UHD, padanan `-qk` ManimCE).
+    pub fn uhd() -> Self {
+        Self {
+            width: 3840,
+            height: 2160,
+        }
+    }
+
     /// Skala scene-unit -> pixel.
     pub fn scale(&self) -> f32 {
         self.width as f32 / FRAME_WIDTH
@@ -56,11 +64,31 @@ impl Default for FrameSize {
 #[derive(Debug, Clone, Copy)]
 pub struct RasterRenderer {
     pub size: FrameSize,
+    /// Warna background frame. `None` berarti tanpa fill (area kosong
+    /// alpha 0) — dipakai untuk PNG transparan. Default [`BACKGROUND`]
+    /// (hitam) diatur oleh [`RasterRenderer::new`].
+    pub background: Option<Rgba>,
 }
 
 impl RasterRenderer {
     pub fn new(size: FrameSize) -> Self {
-        Self { size }
+        Self {
+            size,
+            background: Some(BACKGROUND),
+        }
+    }
+
+    /// Lepas background fill — hasil render jadi PNG transparan
+    /// (piksel kosong alpha 0). Builder-style, bisa di-chain.
+    pub fn without_background(mut self) -> Self {
+        self.background = None;
+        self
+    }
+
+    /// Pasang background kustom (opaque atau semi-transparan).
+    pub fn with_background(mut self, bg: Rgba) -> Self {
+        self.background = Some(bg);
+        self
     }
 
     /// Transformasi scene -> pixel (y dibalik), dihitung manual
@@ -83,8 +111,12 @@ impl RasterRenderer {
     pub fn render_pixmap(&self, vmobjects: &[VMobject]) -> Pixmap {
         let mut pixmap =
             Pixmap::new(self.size.width, self.size.height).expect("pixmap alloc gagal");
-        let bg = Color::from_rgba(BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, BACKGROUND.a).unwrap();
-        pixmap.fill(bg);
+        // Background hanya di-fill kalau diatur; None = kosong (alpha 0)
+        // supaya PNG bisa transparan.
+        if let Some(bg) = self.background {
+            let bg = Color::from_rgba(bg.r, bg.g, bg.b, bg.a).unwrap();
+            pixmap.fill(bg);
+        }
 
         let t = Transform::identity();
         for v in vmobjects {
@@ -188,6 +220,21 @@ impl RasterRenderer {
         pixmap.encode_png().unwrap_or_default()
     }
 
+    /// Render satu frame TANPA background fill (area kosong alpha 0) —
+    /// versi transparan dari [`RasterRenderer::render_pixmap`], untuk
+    /// PNG transparan (overlay, komposit, dll.).
+    pub fn render_pixmap_transparent(&self, vmobjects: &[VMobject]) -> Pixmap {
+        let mut r = *self;
+        r.background = None;
+        r.render_pixmap(vmobjects)
+    }
+
+    /// Render satu frame transparan langsung ke bytes PNG.
+    pub fn render_png_bytes_transparent(&self, vmobjects: &[VMobject]) -> Vec<u8> {
+        let pixmap = self.render_pixmap_transparent(vmobjects);
+        pixmap.encode_png().unwrap_or_default()
+    }
+
     // ------------------------------------------------------------------
     // Jalur 3D — proyeksi kamera + painter's algorithm
     // ------------------------------------------------------------------
@@ -217,6 +264,27 @@ impl RasterRenderer {
     /// Render frame 3D ke PNG bytes (untuk video writer).
     pub fn render_png_bytes_3d(&self, vmobjects: &[VMobject], camera: &Camera3D) -> Vec<u8> {
         let pixmap = self.render_pixmap_3d(vmobjects, camera);
+        pixmap.encode_png().unwrap_or_default()
+    }
+
+    /// Render frame 3D transparan (proyeksi kamera + tanpa background fill).
+    /// Versi transparan dari [`RasterRenderer::render_pixmap_3d`].
+    pub fn render_pixmap_3d_transparent(
+        &self,
+        vmobjects: &[VMobject],
+        camera: &Camera3D,
+    ) -> Pixmap {
+        let projected = self.project_3d(vmobjects, camera);
+        self.render_pixmap_transparent(&projected)
+    }
+
+    /// Render frame 3D transparan langsung ke bytes PNG.
+    pub fn render_png_bytes_3d_transparent(
+        &self,
+        vmobjects: &[VMobject],
+        camera: &Camera3D,
+    ) -> Vec<u8> {
+        let pixmap = self.render_pixmap_3d_transparent(vmobjects, camera);
         pixmap.encode_png().unwrap_or_default()
     }
 
@@ -304,5 +372,61 @@ mod tests {
         let meta = std::fs::metadata(&path).unwrap();
         assert!(meta.len() > 1000);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn frame_size_uhd() {
+        let u = FrameSize::uhd();
+        assert_eq!((u.width, u.height), (3840, 2160));
+    }
+
+    #[test]
+    fn opaque_render_tetap_hitam() {
+        // Default (background Some(BACKGROUND)) tidak berubah.
+        let r = RasterRenderer::new(FrameSize::low());
+        let data = r.render_frame(&[]);
+        assert_eq!(&data[..4], &[0, 0, 0, 255], "bg default tetap hitam opaque");
+    }
+
+    #[test]
+    fn transparent_render_corner_alpha_zero() {
+        let r = RasterRenderer::new(FrameSize::low()).without_background();
+        let data = r.render_frame(&[]);
+        assert_eq!(data.len(), (854 * 480 * 4) as usize);
+        assert_eq!(data[3], 0, "alpha pojok kiri-atas harus 0");
+        assert_eq!(
+            data[(854 * 480 - 1) * 4 + 3],
+            0,
+            "alpha pojok kanan-bawah harus 0"
+        );
+        // Background bisa dipasang kembali lewat field publik.
+        let mut r2 = r;
+        r2.background = Some(BACKGROUND);
+        assert_eq!(&r2.render_frame(&[])[..4], &[0, 0, 0, 255]);
+        // Builder with_background kustom juga jalan.
+        let r3 = RasterRenderer::new(FrameSize::low()).with_background(Rgba::WHITE);
+        assert_eq!(&r3.render_frame(&[])[..4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn png_transparent_bytes_color_type_rgba() {
+        // PNG transparan tetap punya channel alpha (color type RGBA = 6).
+        let r = RasterRenderer::new(FrameSize::low());
+        let png = r.render_png_bytes_transparent(&[]);
+        assert_eq!(&png[..4], &[0x89, b'P', b'N', b'G']);
+        assert_eq!(png[25], 6, "IHDR color type harus RGBA (6)");
+    }
+
+    #[test]
+    fn render_3d_transparent_ok() {
+        let cam = Camera3D::default();
+        let cube = box3d(Point3D::ZERO, 3.0, 3.0, 3.0, Rgba::GREEN);
+        let r = RasterRenderer::new(FrameSize::low()).without_background();
+        let png = r.render_png_bytes_3d_transparent(&[cube.clone()], &cam);
+        assert!(png.len() > 1000, "PNG 3D transparan harus ter-encode");
+        assert_eq!(&png[..4], &[0x89, b'P', b'N', b'G']);
+        // Area kosong (pojok kiri-atas, di luar proyeksi kubus) alpha 0.
+        let px = r.render_pixmap_3d_transparent(&[cube], &cam);
+        assert_eq!(px.data()[3], 0, "alpha pojok 3D transparan harus 0");
     }
 }
