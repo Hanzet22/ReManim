@@ -5,7 +5,7 @@ use super::*;
 use super::cmds1::demo_scene;
 
 /// Scene 3D demo: ThreeDAxes + Sphere + Cube + Dot3D dari kamera default.
-pub(super) fn scene_3d() -> Vec<reanim_core::mobject::VMobject> {
+pub(super) fn scene_3d() -> Vec<remanim_core::mobject::VMobject> {
     let axes = three_d_axes(10.0, 8.0, 6.0, 3.0);
     let ball = sphere(Point3D::new(-2.5, 0.5, 0.0), 1.5, 10, 16, Rgba::BLUE);
     let cube = box3d(Point3D::new(2.5, 0.0, 0.0), 2.2, 2.2, 2.2, Rgba::RED);
