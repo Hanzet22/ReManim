@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const r = require('../index.js');
-assert.equal(r.version(), '1.0.2');
+assert.equal(r.version(), '1.0.3');
 assert.equal(r.lineLength(0,0,0,3,4,0), 5);
 assert.equal(r.circleCurveCount(1), 8);
 assert.deepEqual(r.cubicBezierPoint(0,0,0, 1,0,0, 1,1,0, 2,1,0, 0.5), [1,0.5,0]);
@@ -44,4 +44,23 @@ if (typeof r.latexGlyphCount === 'function') {
   assert.deepEqual(info, [2, 2, 2]);
   assert.throws(() => r.latexGlyphCount('\\boguscmd'));
 }
-console.log('ReManim npm API smoke tests passed');
+// v1.0.3 — GPU headless & program matematika (guarded: binary lama tetap lolos)
+if (typeof r.kEvalStr === 'function') {
+  assert.equal(r.kEvalStr('2+2*3'), '8');
+  assert.equal(r.kEvalStr('8-4-2'), '6'); // kanan-ke-kiri ala K: 8-(4-2)
+  assert.equal(r.kEvalStr('"hello"'), 'hello');
+  assert.throws(() => r.kEvalStr('2+'));
+}
+if (typeof r.progLangs === 'function') {
+  const langs = r.progLangs();
+  assert.ok(Array.isArray(langs) && langs.length === 6, 'enam bahasa');
+  assert.ok(langs.includes('k:true'), 'kmini embedded selalu tersedia');
+  assert.ok(langs.every((s) => /^(haskell|j|k|lean|pascal|perl):(true|false)$/.test(s)));
+}
+if (typeof r.gpuBackendNames === 'function' && typeof r.gpuProbeCount === 'function') {
+  const names = r.gpuBackendNames();
+  const count = r.gpuProbeCount();
+  assert.ok(Array.isArray(names));
+  assert.ok(typeof count === 'number' && count === names.length);
+  assert.ok(names.every((n) => n === 'OpenGL' || n === 'Vulkan'));
+}
