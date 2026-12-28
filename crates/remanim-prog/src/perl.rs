@@ -9,11 +9,6 @@
 //! - **parse**: `ProgOutput::guess` — baris terakhir non-kosong stdout
 //!   ditebak sebagai angka, bool, list `[1, 2, 3]`, atau teks.
 //!
-//! Contoh yang ter-parse bersih:
-//! - `print 6*7;`                -> `ProgValue::Number(42.0)`
-//! - interpolasi array @r        -> `ProgValue::List([2, 4, 6, 8, 10])`
-//! - `print "halo";`             -> `ProgValue::Text("halo")`
-//!
 //! Error runtime (`die`, syntax error) -> `ProgError::Runtime`
 //! dengan stderr ter-truncasi. Program tanpa tool -> `ToolNotFound`.
 
@@ -23,11 +18,8 @@ use std::time::Duration;
 use crate::exec::{build_tool, run_timeout, TempProgram};
 use crate::runner::{ProgError, ProgOutput, ProgTool, ProgramRunner};
 
-/// Batas panjang stderr yang dibawa dalam error runtime (truncasi agar
-/// pesan scene tidak membengkak).
 const MAX_STDERR: usize = 2000;
 
-/// Truncasi stderr (aman terhadap boundary unicode).
 fn truncate(s: &str) -> String {
     if s.chars().count() <= MAX_STDERR {
         s.to_string()
@@ -97,8 +89,8 @@ mod tests {
             eprintln!("skip: perl tidak ada di PATH");
             return;
         }
-        // interpolasi array @r (dengan $" = ", ") — hindari escape berkali-kali
-        let out = runner().run("my @r = map { $_ * 2 } 1..5; local $\" = \", \\"; print \\"[@r]\\";").unwrap();
+        // interpolasi array @r dengan $" separator — bebas escape berkali-kali
+        let out = runner().run(r#"my @r = map { $_ * 2 } 1..5; local $" = ", "; print "[@r]";"#).unwrap();
         assert_eq!(
             out.value,
             ProgValue::List(vec![
@@ -117,7 +109,7 @@ mod tests {
             eprintln!("skip: perl tidak ada di PATH");
             return;
         }
-        let out = runner().run("print \\"halo\\";").unwrap();
+        let out = runner().run(r#"print "halo";"#).unwrap();
         assert_eq!(out.value, ProgValue::Text("halo".into()));
         let out = runner().run("print 10/4;").unwrap();
         assert_eq!(out.value, ProgValue::Number(2.5));
@@ -130,7 +122,7 @@ mod tests {
             return;
         }
         // die keluar dengan exit 255 di Perl.
-        let err = runner().run("die \\"boom\\n\\";").unwrap_err();
+        let err = runner().run(r#"die "boom\n";"#).unwrap_err();
         assert!(
             matches!(err, ProgError::Runtime { code: 255, .. }),
             "dapat {err:?}"
