@@ -14,4 +14,4 @@ mod spirv;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use renderer::VulkanRenderer;
+pub use renderer::VulkanRenderer;

@@ -10,4 +10,4 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use render::OpenGLRenderer;
+pub use render::OpenGLRenderer;
