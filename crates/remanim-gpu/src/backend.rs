@@ -152,7 +152,7 @@ pub trait GpuFrameRenderer {
         camera: &Camera3D,
     ) -> Result<GpuFrame, GpuError> {
         let (w, h) = self.size();
-        let raster = remanim_render::RasterRenderer::new(reanim_render::FrameSize { width: w, height: h });
+        let raster = remanim_render::RasterRenderer::new(remanim_render::FrameSize { width: w, height: h });
         let projected = raster.project_3d(vmobjects, camera);
         self.render_frame(&projected)
     }
