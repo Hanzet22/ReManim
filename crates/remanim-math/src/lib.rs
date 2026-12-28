@@ -15,7 +15,7 @@
 //!
 //! let r = ReMathRenderer::with_default_font();
 //! let rendered = r.render(&MathSource::Latex(r"x^2 + y^2 = z^2".into())).unwrap();
-//! let vms = rendered.to_vmobjects(reanim_core::mobject::Rgba::WHITE);
+//! let vms = rendered.to_vmobjects(remanim_core::mobject::Rgba::WHITE);
 //! ```
 
 pub mod error;
