@@ -8,10 +8,13 @@ import {
   surfaceQuadCount, sphereQuadCount, torusQuadCount, cubeFaceCount,
   spherePoint, torusPoint, alignCurveCount,
   latexGlyphCount, latexMatrixInfo, mathmlMatrixInfo,
+  qualityPresetFrameSize, qualityPresetFps,
+  GPU_BACKENDS, gpuDeviceSummaryLine, K_EVAL_NOTE,
+  type QualityPreset, type GpuDeviceSummary,
 } from "../mod.ts";
 
 Deno.test("package version and geometry", () => {
-  assertEquals(VERSION, "1.0.2");
+  assertEquals(VERSION, "1.0.3");
   assertEquals(version(), VERSION);
   assertEquals(lineLength(0,0,0,3,4,0), 5);
   assertEquals(midpoint([0,0,0],[2,4,6]), [1,2,3]);
@@ -109,4 +112,31 @@ Deno.test("input validation stays strict", () => {
   assertThrows(() => lineLength(1,2,3, NaN,0,0), TypeError);
   assertThrows(() => circleCurveCount(-1), RangeError);
   assertThrows(() => laggedStartTimes(-1, 0, 1), RangeError);
+});
+
+Deno.test("quality presets mirror remanim-render (v1.0.3)", () => {
+  const presets: QualityPreset[] = ["low", "medium", "high", "ultra"];
+  const sizes: readonly (readonly [number, number])[] =
+    [[854, 480], [1280, 720], [1920, 1080], [3840, 2160]];
+  const fps = [15, 30, 60, 60];
+  presets.forEach((p, i) => {
+    assertEquals(qualityPresetFrameSize(p), { width: sizes[i][0], height: sizes[i][1] });
+    assertEquals(qualityPresetFps(p), fps[i]);
+  });
+});
+
+Deno.test("gpu mirrors: backends, summary line, kEvalNote (v1.0.3)", () => {
+  assertEquals([...GPU_BACKENDS], ["OpenGL", "Vulkan"]);
+  const device: GpuDeviceSummary = {
+    backend: "OpenGL",
+    apiVersion: "OpenGL 4.6 (EGL surfaceless)",
+    vendor: "Mesa",
+    deviceName: "llvmpipe",
+    driverVersion: "",
+  };
+  assertEquals(gpuDeviceSummaryLine(device), "OpenGL | OpenGL 4.6 (EGL surfaceless) | Mesa / llvmpipe");
+  assertEquals(gpuDeviceSummaryLine({ ...device, driverVersion: "24.0.1" }),
+    "OpenGL | OpenGL 4.6 (EGL surfaceless) | Mesa / llvmpipe driver=24.0.1");
+  assertEquals(K_EVAL_NOTE.includes("kEvalStr"), true);
+  assertEquals(K_EVAL_NOTE.includes("remanim prog k"), true);
 });
