@@ -11,7 +11,7 @@
 //!
 //! Contoh yang ter-parse bersih:
 //! - `print 6*7;`                -> `ProgValue::Number(42.0)`
-//! - `print "[", join(", ", 1..5), "]";` -> `ProgValue::List([1..5])`
+//! - interpolasi array @r        -> `ProgValue::List([2, 4, 6, 8, 10])`
 //! - `print "halo";`             -> `ProgValue::Text("halo")`
 //!
 //! Error runtime (`die`, syntax error) -> `ProgError::Runtime`
@@ -97,15 +97,16 @@ mod tests {
             eprintln!("skip: perl tidak ada di PATH");
             return;
         }
-        let out = runner().run("print \"[, join(\", ", 1..5), "]\";").unwrap();
+        // interpolasi array @r (dengan $" = ", ") — hindari escape berkali-kali
+        let out = runner().run("my @r = map { $_ * 2 } 1..5; local $\" = \", \\"; print \\"[@r]\\";").unwrap();
         assert_eq!(
             out.value,
             ProgValue::List(vec![
-                ProgValue::Number(1.0),
                 ProgValue::Number(2.0),
-                ProgValue::Number(3.0),
                 ProgValue::Number(4.0),
-                ProgValue::Number(5.0),
+                ProgValue::Number(6.0),
+                ProgValue::Number(8.0),
+                ProgValue::Number(10.0),
             ])
         );
     }
@@ -116,7 +117,7 @@ mod tests {
             eprintln!("skip: perl tidak ada di PATH");
             return;
         }
-        let out = runner().run("print \"halo\";").unwrap();
+        let out = runner().run("print \\"halo\\";").unwrap();
         assert_eq!(out.value, ProgValue::Text("halo".into()));
         let out = runner().run("print 10/4;").unwrap();
         assert_eq!(out.value, ProgValue::Number(2.5));
@@ -129,7 +130,7 @@ mod tests {
             return;
         }
         // die keluar dengan exit 255 di Perl.
-        let err = runner().run("die \"boom\\n\";").unwrap_err();
+        let err = runner().run("die \\"boom\\n\\";").unwrap_err();
         assert!(
             matches!(err, ProgError::Runtime { code: 255, .. }),
             "dapat {err:?}"
