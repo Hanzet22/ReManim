@@ -1,7 +1,7 @@
 {
   "name": "@hanzet22/remanim",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "license": "AGPL-3.0-only",
   "exports": "./mod.ts",
-  "publish": { "include": ["mod.ts", "README.md", "LICENSE"] }
+  "publish": { "include": ["mod.ts", "camera3d.ts", "structure.ts", "tex_scan.ts", "mathml_scan.ts", "phase8.ts", "README.md", "LICENSE"] }
 }
