@@ -187,4 +187,23 @@ mod tests {
             .expect("katex accent gagal");
         assert!(rendered.layout.glyph_count() >= 2, "base + accent mark");
     }
+
+    #[test]
+    fn mathtex_align_renders() {
+        let m = MathTex::new(r"\begin{align} f(x) &= x^2 \\ g(x) &= 2x \end{align}")
+            .expect("render align gagal");
+        // family VMobject per glyph (f,(,x,=,x,²,g,(,x,=,2,x) — lebih
+        // dari nol; pastikan ter-center di origin
+        assert!(m.len() > 0, "align menghasilkan family > 0: {}", m.len());
+        let c = m.vm.center();
+        assert!(c.length() < 2.0, "ter-center: {:?}", c);
+    }
+
+    #[test]
+    fn mathtex_decorations_render() {
+        let m = MathTex::new(r"\overbrace{a+b}^{c}").expect("overbrace render gagal");
+        assert!(m.len() >= 4, "3 glyph base + label: {}", m.len());
+        let m2 = MathTex::new(r"\operatorname{sin}^2 x + \mathbf{v}").expect("gaya teks gagal");
+        assert!(m2.len() > 5, "operatorname + bold: {}", m2.len());
+    }
 }
