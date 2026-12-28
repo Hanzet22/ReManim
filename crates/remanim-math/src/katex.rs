@@ -34,7 +34,7 @@ pub struct KaTeXError {
     pub message: String,
     /// Posisi karakter dalam sumber, bila diketahui.
     pub position: Option<usize>,
-    /// Saran perintah mirip (padanan "Did you mean ...?").
+    /// Saran perintah mirip (padanan "Did you mean ...").
     pub suggestions: Vec<String>,
 }
 
@@ -207,6 +207,30 @@ mod tests {
             }
             _ => panic!("harus Row"),
         }
+    }
+
+    #[test]
+    fn suggestions_cover_new_commands() {
+        // salah ketik command baru tetap dapat saran
+        for (bad, want) in [
+            ("overbracee", "overbrace"),
+            ("underbrac", "underbrace"),
+            ("operatornamee", "operatorname"),
+            ("boxd", "boxed"),
+            ("phantomm", "phantom"),
+            ("mathcall", "mathcal"),
+        ] {
+            let err = parse(&format!("\\{bad}")).unwrap_err();
+            assert_eq!(err.kind, KaTeXErrorKind::UnsupportedCommand, "{bad}");
+            assert!(
+                err.suggestions.iter().any(|s| s == want),
+                "\\{bad} harus menyarankan {want}: {:?}",
+                err.suggestions
+            );
+        }
+        // command baru dikenali parser
+        assert!(parse(r"\overbrace{a+b}^{c}").is_ok());
+        assert!(parse(r"\boxed{x}").is_ok());
     }
 
     #[test]
