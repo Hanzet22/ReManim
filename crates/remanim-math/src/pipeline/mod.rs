@@ -18,9 +18,6 @@ use crate::node::MathNode;
 mod curves;
 mod rendered;
 
-use curves::MathTextRenderer;
-
-pub use curves::MathTextRenderer as _MathTextRendererTrait;
 pub use curves::MathTextRenderer;
 
 /// Sumber notasi matematis yang didukung.
