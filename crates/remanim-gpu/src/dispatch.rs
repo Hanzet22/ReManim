@@ -129,7 +129,7 @@ impl RenderPipeline {
             )));
         }
         let renderer_cpu =
-            remanim_render::RasterRenderer::new(reanim_render::FrameSize { width, height });
+            remanim_render::RasterRenderer::new(remanim_render::FrameSize { width, height });
 
         let mut gl = None;
         let backend = match choice {
