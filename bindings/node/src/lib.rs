@@ -98,15 +98,49 @@ pub fn cubic_bezier_tangent(
 
 mod rate_fn;
 mod camera;
+mod glyph;
+mod gpu_prog;
 
 pub fn napi_err(msg: impl Into<String>) -> Error {
     Error::new(Status::GenericFailure, msg.into())
 }
 
-mod glyph;
-mod gpu_prog;
-
 pub use rate_fn::*;
 pub use camera::*;
 pub use glyph::*;
 pub use gpu_prog::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glyph_counts_deterministic() {
+        assert_eq!(latex_glyph_count("1+2".into()).unwrap(), 3);
+        assert_eq!(latex_glyph_count(r"\frac{1}{2}".into()).unwrap(), 3); // 2 glyph + bar
+        assert_eq!(
+            latex_glyph_count(r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}".into()).unwrap(),
+            6, // 4 cell + 2 paren
+        );
+        assert!(latex_glyph_count("\\bogus".into()).is_err());
+        assert_eq!(
+            mathml_glyph_count("<math><mi>x</mi><mo>+</mo><mn>1</mn></math>".into()).unwrap(),
+            3
+        );
+    }
+
+    #[test]
+    fn matrix_info_shape() {
+        let info = latex_matrix_info(r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}".into())
+            .unwrap()
+            .unwrap();
+        assert_eq!(info, vec![2, 2, 2]); // 2x2 bracket
+        assert!(latex_matrix_info("x+1".into()).unwrap().is_none());
+    }
+
+    #[test]
+    fn lagged_times_match_rust() {
+        let times = lagged_start_times(2, 0.5, 1.5).unwrap();
+        assert_eq!(times, vec![0.0, 0.5]);
+    }
+}
