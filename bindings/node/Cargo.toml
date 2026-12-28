@@ -1,6 +1,6 @@
 [package]
 name = "remanim-node"
-version = "1.0.2"
+version = "1.0.3"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -10,5 +10,10 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = { version = "2", default-features = false, features = ["napi8"] }
 napi-derive = "2"
-remanim-core = { version = "1.0.2", path = "../../crates/remanim-core" }
-remanim-math = { version = "1.0.2", path = "../../crates/remanim-math" }
+remanim-core = { version = "1.0.3", path = "../../crates/remanim-core" }
+remanim-math = { version = "1.0.3", path = "../../crates/remanim-math" }
+# GPU headless (OpenGL/Vulkan) + program matematika (K embedded kmini).
+# Workspace-internal path deps (crate belum di-publish ke crates.io;
+# bindings/node sendiri publish = false).
+remanim-gpu = { version = "1.0.3", path = "../../crates/remanim-gpu" }
+remanim-prog = { version = "1.0.3", path = "../../crates/remanim-prog" }
