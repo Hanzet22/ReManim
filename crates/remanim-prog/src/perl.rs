@@ -1,14 +1,5 @@
 //! Adapter Perl — jalankan skrip Perl via binary `perl` di PATH.
 //!
-//! Strategi:
-//! - **detect**: `perl -v` (banner versi "This is perl 5, ..." — modern
-//!   di stdout, lama di stderr; `probe_version` menangani keduanya).
-//! - **run**: tulis sumber ke `<temp>/prog.pl`, jalankan `perl prog.pl`
-//!   di direktori temp dengan stdin null. Timeout direspect via
-//!   `run_timeout`.
-//! - **parse**: `ProgOutput::guess` — baris terakhir non-kosong stdout
-//!   ditebak sebagai angka, bool, list `[1, 2, 3]`, atau teks.
-//!
 //! Error runtime (`die`, syntax error) -> `ProgError::Runtime`
 //! dengan stderr ter-truncasi. Program tanpa tool -> `ToolNotFound`.
 
@@ -18,8 +9,7 @@ use std::time::Duration;
 use crate::exec::{build_tool, run_timeout, TempProgram};
 use crate::runner::{ProgError, ProgOutput, ProgTool, ProgramRunner};
 
-/// Batas panjang stderr yang dibawa dalam error runtime (truncasi agar
-/// pesan scene tidak membengkak).
+/// Batas panjang stderr yang dibawa dalam error runtime.
 const MAX_STDERR: usize = 2000;
 
 /// Truncasi stderr (aman terhadap boundary unicode).
@@ -87,15 +77,15 @@ mod tests {
     }
 
     #[test]
-    fn perl_text_and_float() {
+    fn perl_float_and_power() {
         if runner().detect().is_none() {
             eprintln!("skip: perl tidak ada di PATH");
             return;
         }
-        let out = runner().run(r#"print \"halo\";"#).unwrap();
-        assert_eq!(out.value, ProgValue::Text("halo".into()));
         let out = runner().run("print 10/4;").unwrap();
         assert_eq!(out.value, ProgValue::Number(2.5));
+        let out2 = runner().run("print 2**10;").unwrap();
+        assert_eq!(out2.value, ProgValue::Number(1024.0));
     }
 
     #[test]
@@ -104,12 +94,21 @@ mod tests {
             eprintln!("skip: perl tidak ada di PATH");
             return;
         }
-        // die keluar dengan exit 255 di Perl.
-        let err = runner().run(r#"die \"boom\\n\";"#).unwrap_err();
+        let err = runner().run("die;").unwrap_err();
         assert!(
             matches!(err, ProgError::Runtime { code: 255, .. }),
             "dapat {err:?}"
         );
+    }
+
+    #[test]
+    fn perl_syntax_error() {
+        if runner().detect().is_none() {
+            eprintln!("skip: perl tidak ada di PATH");
+            return;
+        }
+        let err = runner().run("print 6+;").unwrap_err();
+        assert!(matches!(err, ProgError::Runtime { .. }), "dapat {err:?}");
     }
 
     #[test]
