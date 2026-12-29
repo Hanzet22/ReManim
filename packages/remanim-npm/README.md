@@ -1,6 +1,6 @@
 # @hg-base-org/remanim
 
-Native N-API geometry and animation primitives for ReManim **v1.0.1**.
+Native N-API geometry, animation, and math-language primitives for ReManim **v1.0.3**.
 
 ## Install
 
@@ -18,21 +18,52 @@ const point = r.cubicBezierPoint(0,0,0, 1,0,0, 1,1,0, 2,1,0, 0.5);
 console.log(point, r.smooth(0.5), r.wiggle(0.25, 2));
 ```
 
+## Math-language interpreters
+
+Baru di v1.0.3: addon membawa interpreter bahasa matematika dari crate Rust
+`remanim-lang` (native, tanpa dependency eksternal). Hasil evaluasi berupa
+`Display` `LangValue` (Int/Real/Bool/Str/List/Matrix/Unit/Func); bahasa tidak
+dikenal / error evaluasi melempar `Error` dengan pesan interpreter.
+
+```js
+r.langLanguages();            // ["haskell", "j", "k", "lean", "pascal", "perl"]
+r.langEval("j", "+/ 1 2 3");  // "6"
+r.langEval("j", "1 2 3");     // "[1 2 3]"  (Display List)
+r.jEval("+/ 1 2 3");          // "6"   (wrapper tipis per bahasa)
+r.kEval("{x*y}[3;4]");        // "12"  (K dievaluasi lewat kompiler bytecode + VM)
+r.haskellEval("1 + 2");       // "3"
+r.leanEval("#eval 2 + 2");    // "4"
+r.pascalEval("begin write(2 + 3); end."); // "5"
+r.perlEval("1.5 + 1");        // "2.5"
+
+// Bridge ke LaTeX untuk MathTex:
+r.langEvalLatex("j", "1 2 3");   // "\\begin{pmatrix} 1 & 2 & 3 \\end{pmatrix}"
+r.langEvalSummary("pascal", "begin write(2 + 3); end."); // "pascal: 5"
+
+// Introspeksi bytecode K (kompilator + disassembler kvm):
+r.kvmDisassemble("a: 5\nf: {x*a}\nf 3"); // listing per-op (PushConst/StoreName/...)
+r.kvmOpCount("1+2*3");                   // jumlah instruksi bytecode
+```
+
 ## API
 
 - Geometry: `lineLength`, `circleCurveCount`
 - Cubic Bézier: `cubicBezierPoint`, `cubicBezierTangent`
 - Rate functions: `linear`, `smooth`, `easeInOut`, `easeOutCubic`, `thereAndBack`, `rushInto`, `rushFrom`, `wiggle`
+- Timing LaggedStart & kamera 3D: `thereAndBackWithPause`, `laggedStartTimes`, `cameraProject`, `cameraDepth`
+- Konstanta 3D mobject: `surfaceQuadCount`, `sphereQuadCount`, `torusQuadCount`, `cubeFaceCount`, `alignCurveCount`
+- Struktur math: `latexGlyphCount`, `mathmlGlyphCount`, `latexMatrixInfo`
+- Math-language interpreters: `langLanguages`, `langEval`, `langEvalLatex`, `langEvalSummary`, `haskellEval`, `jEval`, `kEval`, `leanEval`, `pascalEval`, `perlEval`, `kvmDisassemble`, `kvmOpCount`
 - Metadata: `version`
 
 Bézier functions accept four control points as twelve numeric coordinates followed by parameter `t`; they return a three-element `[x, y, z]` array.
 
 ## Platform support
 
-v1.0.1 currently builds a Linux x64 GNU/glibc native binary. Other operating systems and architectures are not shipped in this version.
+v1.0.3 builds a Linux x64 GNU/glibc native binary. Other operating systems and architectures are not shipped in this version.
 
 ## Scope
 
-Rust `Scene`, MathText, raster renderer, video writer, and FFmpeg orchestration remain Rust APIs. They are not exposed through this npm package yet.
+Rust `Scene`, MathText, raster renderer, video writer (`RenderConfig`/`Container`), `PhotoExporter`, GPU backends (`remanim-render::gpu`, feature-gated), and FFmpeg orchestration remain Rust APIs. They are not exposed through this npm package yet — the addon ships the portable subset only.
 
 License: AGPL-3.0-only.

@@ -1,4 +1,10 @@
-import { assertEquals, assertAlmostEquals, assertThrows } from "jsr:@std/assert";
+/**
+ * Test suite JSR package — dependency-free dan berjalan di dua runtime:
+ * - Deno: `deno test` (Deno.test asli)
+ * - Node: `node --experimental-strip-types tests/mod_test.ts`
+ *   (helper asersi inline menggantikan jsr:@std/assert; `Deno.test`
+ *   di-shim lalu test dijalankan sekuensial di akhir file)
+ */
 import {
   VERSION, version, lineLength, midpoint, lerp, lerpPoint,
   circleCurveCount, arcCurveCount, cubicBezierPoint, cubicBezierTangent,
@@ -8,10 +14,62 @@ import {
   surfaceQuadCount, sphereQuadCount, torusQuadCount, cubeFaceCount,
   spherePoint, torusPoint, alignCurveCount,
   latexGlyphCount, latexMatrixInfo, mathmlMatrixInfo,
+  LANGUAGES, escapeLatex, langValueToLatex,
 } from "../mod.ts";
 
+// ---- helper asersi minimal (paritas jsr:@std/assert yang dipakai di sini) ----
+function deepEq(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a === "number" && typeof b === "number") {
+    return Number.isNaN(a) && Number.isNaN(b);
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => deepEq(v, b[i]));
+  }
+  if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
+    const ka = Object.keys(a as Record<string, unknown>);
+    const kb = Object.keys(b as Record<string, unknown>);
+    return ka.length === kb.length &&
+      ka.every((k) => deepEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  }
+  return false;
+}
+function assertEquals(actual: unknown, expected: unknown, msg = ""): void {
+  if (!deepEq(actual, expected)) {
+    throw new Error(
+      `${msg || "assertEquals gagal"}: actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`,
+    );
+  }
+}
+function assertAlmostEquals(actual: number, expected: number, tolerance = 1e-7): void {
+  if (!(Math.abs(actual - expected) <= tolerance)) {
+    throw new Error(`assertAlmostEquals gagal: actual=${actual} expected=${expected} tol=${tolerance}`);
+  }
+}
+function assertThrows(fn: () => unknown, ErrorClass?: new (...a: unknown[]) => Error): void {
+  let threw = false;
+  let caught: unknown;
+  try {
+    fn();
+  } catch (e) {
+    threw = true;
+    caught = e;
+  }
+  if (!threw) throw new Error("assertThrows gagal: fungsi tidak melempar error");
+  if (ErrorClass && !(caught instanceof ErrorClass)) {
+    throw new Error(`assertThrows gagal: error bukan ${ErrorClass.name}`);
+  }
+}
+
+// ---- shim Deno.test untuk Node (di Deno asli, registry bawaan dipakai) ----
+const shimmed: Array<[string, () => void]> = [];
+const g = globalThis as { Deno?: { test: (name: string, fn: () => void) => void } };
+if (!g.Deno) {
+  g.Deno = { test: (name, fn) => shimmed.push([name, fn]) };
+}
+
 Deno.test("package version and geometry", () => {
-  assertEquals(VERSION, "1.0.2");
+  assertEquals(VERSION, "1.0.3");
   assertEquals(version(), VERSION);
   assertEquals(lineLength(0,0,0,3,4,0), 5);
   assertEquals(midpoint([0,0,0],[2,4,6]), [1,2,3]);
@@ -110,3 +168,72 @@ Deno.test("input validation stays strict", () => {
   assertThrows(() => circleCurveCount(-1), RangeError);
   assertThrows(() => laggedStartTimes(-1, 0, 1), RangeError);
 });
+Deno.test("math-language bridge formatting (v1.0.3)", () => {
+  // daftar bahasa mirror remanim_lang::LANGUAGES
+  assertEquals(LANGUAGES.includes("k"), true);
+  assertEquals(LANGUAGES.length, 6);
+  // escapeLatex — mirror bridge::escape_latex
+  assertEquals(escapeLatex("100%"), "100\\%");
+  assertEquals(escapeLatex("a & b"), "a \\& b");
+  assertEquals(escapeLatex("x_y"), "x\\_y");
+  assertEquals(escapeLatex("#hash"), "\\#hash");
+  assertEquals(escapeLatex("{braced}"), "\\{braced\\}");
+  assertEquals(escapeLatex("a~b"), "a\\textasciitilde{}b");
+  assertEquals(escapeLatex("x^2"), "x\\textasciicircum{}2");
+  assertEquals(escapeLatex("a\\b"), "a\\textbackslash{}b");
+  assertEquals(escapeLatex(""), "");
+  assertEquals(escapeLatex("tanpa special"), "tanpa special");
+  // langValueToLatex — mirror bridge::lang_value_to_latex
+  assertEquals(langValueToLatex({ kind: "int", value: 42 }), "42");
+  assertEquals(langValueToLatex({ kind: "int", value: -7 }), "-7");
+  assertEquals(langValueToLatex({ kind: "real", value: 3.5 }), "3.5");
+  assertEquals(langValueToLatex({ kind: "real", value: 3.0 }), "3");
+  assertEquals(langValueToLatex({ kind: "real", value: Number.NaN }), "\\mathrm{NaN}");
+  assertEquals(langValueToLatex({ kind: "real", value: Number.POSITIVE_INFINITY }), "\\infty");
+  assertEquals(langValueToLatex({ kind: "bool", value: false }), "\\text{false}");
+  assertEquals(langValueToLatex({ kind: "str", value: "Hai dunia" }), "\\text{Hai dunia}");
+  assertEquals(langValueToLatex({ kind: "str", value: "50% off" }), "\\text{50\\% off}");
+  // List numerik -> pmatrix
+  assertEquals(
+    langValueToLatex({ kind: "list", value: [
+      { kind: "int", value: 1 }, { kind: "int", value: 2 }, { kind: "int", value: 3 },
+    ] }),
+    "\\begin{pmatrix} 1 & 2 & 3 \\end{pmatrix}",
+  );
+  assertEquals(langValueToLatex({ kind: "list", value: [] }), "\\text{[]}");
+  // List non-numerik -> \text dengan Display join ", " + escape
+  assertEquals(
+    langValueToLatex({ kind: "list", value: [
+      { kind: "str", value: "a" }, { kind: "bool", value: true },
+    ] }),
+    "\\text{a, true}",
+  );
+  // Matrix -> pmatrix multi-baris
+  assertEquals(
+    langValueToLatex({ kind: "matrix", value: [
+      [{ kind: "int", value: 1 }, { kind: "int", value: 2 }],
+      [{ kind: "int", value: 3 }, { kind: "int", value: 4 }],
+    ] }),
+    "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}",
+  );
+  assertEquals(langValueToLatex({ kind: "unit" }), "\\mathrm{unit}");
+  assertEquals(langValueToLatex({ kind: "func", value: "map" }), "\\texttt{map}");
+});
+
+// ---- runner Node: jalankan test ter-shim sekuensial (di Deno: no-op) ----
+if (shimmed.length > 0) {
+  let failed = 0;
+  for (const [name, fn] of shimmed) {
+    try {
+      fn();
+      console.log(`ok   ${name}`);
+    } catch (e) {
+      failed++;
+      console.error(`ERR  ${name}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  if (failed > 0) {
+    throw new Error(`${failed} test gagal dari ${shimmed.length}`);
+  }
+  console.log(`ReManim JSR tests passed: ${shimmed.length}`);
+}

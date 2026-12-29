@@ -457,4 +457,144 @@ mod tests {
             "glyph italic harus miring ke kanan (dx={max_dx})"
         );
     }
+
+    // ------------------------------------------------------------------
+    // Render sanity fitur baru v1.0.3 — formula baru harus bisa
+    // di-layout penuh (glyph/extent > 0)
+    // ------------------------------------------------------------------
+
+    /// Formula baru wajib ter-render: glyph > 0 dan extents positif.
+    fn assert_renders(src: &str) {
+        let r = renderer();
+        let m = r
+            .render(&MathSource::Latex(src.to_string()))
+            .unwrap_or_else(|e| panic!("render gagal untuk {src}: {e}"));
+        assert!(
+            m.layout.glyph_count() > 0,
+            "{src} harus punya glyph, dapat 0"
+        );
+        assert!(m.layout.width > 0.0, "{src} width > 0");
+        assert!(m.layout.ascent > 0.0, "{src} ascent > 0");
+        let vms = m.to_vmobjects(Rgba::WHITE);
+        let curves: usize = vms.iter().map(|v| v.num_curves()).sum();
+        assert!(curves > 0, "{src} menghasilkan kurva > 0");
+    }
+
+    #[test]
+    fn new_features_render_pipeline() {
+        // align & equation
+        assert_renders(r"\begin{align} x &= 1 \\ y &= 2 \end{align}");
+        assert_renders(r"\begin{equation} e = mc^2 \end{equation}");
+        // dfrac/tfrac & displaystyle
+        assert_renders(r"\dfrac{1}{2} + \tfrac{a}{b}");
+        assert_renders(r"{\displaystyle \frac{1}{2}}");
+        // overbrace / underbrace
+        assert_renders(r"\overbrace{a+b+c}^{n}");
+        assert_renders(r"\underbrace{x+y}_{m}");
+        // overline/underline/phantom
+        assert_renders(r"\overline{x+1}");
+        assert_renders(r"\underline{y}");
+        assert_renders(r"a\phantom{bc}d");
+        assert_renders(r"a\hphantom{xy}b");
+        // operatorname & font variants
+        assert_renders(r"\operatorname{sgn}(x)");
+        assert_renders(r"\mathbf{v} \cdot \mathit{w}");
+        assert_renders(r"\mathrm{d}x");
+        assert_renders(r"\mathsf{s}");
+        // overset/underset/substack
+        assert_renders(r"\overset{\wedge}{=}");
+        assert_renders(r"\underset{\text{def}}{=}");
+        assert_renders(r"\stackrel{a}{\to}");
+        assert_renders(r"\sum_{\substack{i<j \\ k>0}} x_{ij}");
+        // lim/sum dengan limits
+        assert_renders(r"\lim_{x \to 0} \frac{\sin x}{x}");
+        assert_renders(r"\sum_{i=0}^{n} i^2");
+        assert_renders(r"\max_{x \in S} f(x)");
+        // prime & not
+        assert_renders("f'(x) + f''(y)");
+        assert_renders(r"a \not= b");
+        assert_renders(r"\not\in");
+        // middle & big delimiters
+        assert_renders(r"\begin{cases} x>0 & a \\ \middle| & b \end{cases}");
+        assert_renders(r"\bigl( x+y \bigr)");
+        assert_renders(r"\Bigl[ \sum_i k \Bigr]");
+    }
+
+    #[test]
+    fn align_layout_extents() {
+        let r = renderer();
+        let m = r
+            .render(&MathSource::Latex(
+                r"\begin{align} f(x) &= x^2 + 1 \\ g(x) &= 2x \end{align}".to_string(),
+            ))
+            .expect("align parse gagal");
+        // 2 baris: f ( x ) = x 2 + 1 (9 glyph) + g ( x ) = 2 x (7 glyph)
+        assert_eq!(m.layout.glyph_count(), 16, "16 glyph align");
+        assert!(m.layout.descent > 0.0, "baris kedua di bawah baseline");
+        assert!(m.layout.width > 3.0);
+    }
+
+    #[test]
+    fn sum_limits_layout_positions() {
+        let r = renderer();
+        let m = r
+            .render(&MathSource::Latex(r"\sum_{i=0}^{n} a_i".to_string()))
+            .expect("parse gagal");
+        // ∑ i = 0 n a i = 7 glyph
+        assert_eq!(m.layout.glyph_count(), 7, "sum+limits+term");
+        // glyph '0' (sub) di bawah baseline, 'n' (sup) di atas
+        let y_of = |ch: char| {
+            m.layout
+                .elems
+                .iter()
+                .find_map(move |e| match e {
+                    LayoutElem::Glyph { ch: c, y, .. } if *c == ch => Some(*y),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(y_of('∑').abs() < 1e-6, "∑ di baseline");
+        assert!(y_of('0') < 0.0, "sub di bawah");
+        assert!(y_of('n') > 0.0, "sup di atas");
+        // subscript 'i' milik a_i = 'i' TERAKHIR dalam urutan baca:
+        // di samping 'a', di bawah baseline (script biasa, bukan limits)
+        let a_x = m
+            .layout
+            .elems
+            .iter()
+            .find_map(|e| match e {
+                LayoutElem::Glyph { ch: 'a', x, .. } => Some(*x),
+                _ => None,
+            })
+            .unwrap();
+        let (sub_i_x, sub_i_y) = m
+            .layout
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { ch: 'i', x, y, .. } => Some((*x, *y)),
+                _ => None,
+            })
+            .last()
+            .unwrap();
+        assert!(sub_i_x > a_x, "subscript di samping 'a'");
+        assert!(sub_i_y < 0.0, "script biasa di bawah baseline");
+    }
+
+    #[test]
+    fn mathml_new_elements_render() {
+        let r = renderer();
+        for ml in [
+            "<math><mstyle displaystyle=\"true\"><mfrac><mn>1</mn><mn>2</mn></mfrac></mstyle></math>",
+            "<math><menclose notation=\"box\"><mi>x</mi></menclose></math>",
+            "<math><menclose notation=\"box-notch\"><mi>x</mi></menclose></math>",
+            "<math><merror><mi>a</mi><mo>+</mo><mi>b</mi></merror></math>",
+            "<math><munderover><mo>∑</mo><mi>i</mi><mi>n</mi></munderover></math>",
+        ] {
+            let m = r
+                .render(&MathSource::MathML(ml.to_string()))
+                .unwrap_or_else(|e| panic!("render MathML gagal: {ml}: {e}"));
+            assert!(m.layout.width > 0.0, "{ml} width > 0");
+        }
+    }
 }

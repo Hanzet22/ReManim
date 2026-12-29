@@ -12,6 +12,10 @@
 //! - `morph [out.mp4]`             : demo morph rectangle -> circle 3 detik (TransformMatchingShapes)
 //! - `font <family> [text] [out.png]` : demo custom font (FontSpec + fallback chain)
 //! - `latex-external [formula] [out.png]` : compile via LaTeX eksternal (latex+dvipng)
+//! - `lang <language> <source|--file path> [--latex]` : evaluasi bahasa matematika
+//!   (haskell | j | k | lean | pascal | perl); `--latex` cetak versi LaTeX
+//! - `kdis <source>`               : kompilasi K + listing bytecode (bila kvm tersedia)
+//! - `langdemo [out.png]`          : demo visual hasil beberapa bahasa sebagai teks/matematika
 //! - `version`                     : info versi
 
 use remanim_core::mobject::Rgba;
@@ -53,6 +57,9 @@ fn main() {
             args.get(1).map(|s| s.as_str()),
             args.get(2).map(|s| s.as_str()),
         ),
+        Some("lang") => cmd_lang(&args[1..]),
+        Some("kdis") => cmd_kdis(args.get(1).map(|s| s.as_str())),
+        Some("langdemo") => cmd_langdemo(args.get(1).map(|s| s.as_str())),
         Some("version") | Some("--version") | Some("-V") => cmd_version(),
         _ => help(),
     }
@@ -76,6 +83,12 @@ fn help() {
     println!("                                  render dengan custom font (nama/path + fallback)");
     println!("  remanim latex-external [formula] [out.png]");
     println!("                                  compile via LaTeX eksternal (latex + dvipng)");
+    println!("  remanim lang <language> <source|--file path> [--latex]");
+    println!("                                  evaluasi bahasa matematika:");
+    println!("                                  haskell | j | k | lean | pascal | perl");
+    println!("                                  (--latex = cetak hasil sebagai LaTeX)");
+    println!("  remanim kdis <source>           listing bytecode K (bila kvm tersedia)");
+    println!("  remanim langdemo [out.png]      demo visual hasil beberapa bahasa");
     println!("  remanim version                 info versi");
 }
 
@@ -498,6 +511,157 @@ fn cmd_latex_external(formula: Option<&str>, out: Option<&str>) {
         Ok(p) => println!("latex-external -> {} (dpi={})", p.display(), ext.dpi),
         Err(e) => {
             eprintln!("compile gagal: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `lang <language> <source|--file path> [--latex]` — evaluasi bahasa
+/// matematika via `remanim_lang::evaluator`; hasil dicetak sebagai
+/// `LangValue::Display` atau versi LaTeX (`--latex`).
+fn cmd_lang(rest: &[String]) {
+    let mut latex_flag = false;
+    let mut pos: Vec<&String> = Vec::new();
+    for a in rest {
+        if a == "--latex" {
+            latex_flag = true;
+        } else {
+            pos.push(a);
+        }
+    }
+    if pos.is_empty() {
+        eprintln!("lang butuh <language> <source|--file path>");
+        eprintln!("language: haskell j k lean pascal perl");
+        std::process::exit(1);
+    }
+    let lang_name = pos[0].as_str();
+    let evaluator = match remanim_lang::evaluator(lang_name) {
+        Some(e) => e,
+        None => {
+            eprintln!("unknown language (pilih: haskell j k lean pascal perl)");
+            std::process::exit(1);
+        }
+    };
+    let source = match (pos.get(1).map(|s| s.as_str()), pos.get(2).map(|s| s.as_str())) {
+        (Some("--file"), Some(path)) => match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("gagal membaca '{path}': {e}");
+                std::process::exit(1);
+            }
+        },
+        (Some("--file"), None) => {
+            eprintln!("--file butuh path: lang <language> --file <path>");
+            std::process::exit(1);
+        }
+        (Some(src), _) => src.to_string(),
+        (None, _) => {
+            eprintln!("lang butuh <source> atau --file <path>");
+            std::process::exit(1);
+        }
+    };
+    match evaluator.eval(&source) {
+        Ok(v) => {
+            if latex_flag {
+                println!("{}", remanim_lang::bridge::lang_value_to_latex(&v));
+            } else {
+                println!("{v}");
+            }
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `kdis <source>` — listing bytecode K via `kvm::compile` + `kvm::disassemble`.
+///
+/// Catatan integrasi: modul `remanim-lang::kvm` (kompiler bytecode K + VM)
+/// ditulis oleh agen lain. Ketika modulnya belum menyediakan
+/// `compile`/`disassemble`, perintah ini menampilkan pesan fallback.
+/// Evaluasi K tetap bisa lewat `lang k` (jalur `klang::eval`).
+fn cmd_kdis(source: Option<&str>) {
+    let Some(src) = source else {
+        println!("kdis butuh <source>: remanim kdis \"(+/) 1 2 3\"");
+        std::process::exit(1);
+    };
+    match remanim_lang::kvm::compile(src) {
+        Ok(prog) => {
+            println!("bytecode: {} op, {} konstanta", prog.ops.len(), prog.consts.len());
+            println!("{}", remanim_lang::kvm::disassemble(&prog));
+        }
+        Err(e) => {
+            eprintln!("compile K gagal: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `langdemo [out.png]` — demo visual: hasil beberapa bahasa di-render
+/// sebagai teks (TextRenderer::render_family) + satu baris LaTeX (MathTex)
+/// dari hasil numerik pertama yang berhasil.
+///
+/// Bila evaluator suatu bahasa masih stub (error "belum diimplementasikan"),
+/// barisnya diganti `<lang>: (stub)` — CLI tidak panic.
+fn cmd_langdemo(out: Option<&str>) {
+    let out_path = out.unwrap_or("output/langdemo.png");
+
+    let cases: [(&str, &str); 6] = [
+        ("j", "+/ 1 2 3"),
+        ("haskell", "fact 0 = 1\nfact n = n * fact (n - 1)\nmain = print (fact 5)"),
+        ("k", "{x*y}[3;4]"),
+        ("lean", "theorem demo : 2 + 2 = 4 := by simp"),
+        ("pascal", "begin write(2 + 3 * 4); end."),
+        ("perl", "2 + 3 * 4"),
+    ];
+
+    let mut lines: Vec<String> = Vec::new();
+    for (name, src) in &cases {
+        let line = match remanim_lang::evaluator(name) {
+            Some(ev) => match remanim_lang::bridge::lang_summary(ev.as_ref(), src) {
+                Ok(s) => s,
+                Err(_) => format!("{name}: (stub)"),
+            },
+            None => format!("{name}: evaluator tidak dikenal"),
+        };
+        println!("  {line}");
+        lines.push(line);
+    }
+
+    let tr = TextRenderer::with_default_font();
+    let mut mobjects: Vec<remanim_core::mobject::VMobject> = Vec::new();
+
+    let mut title = remanim_math::tex("ReManim langdemo", Rgba::YELLOW);
+    title.to_edge(UP, 0.5);
+    mobjects.push(title.clone());
+
+    let body_text = lines.join("\n");
+    let mut body = tr.render_family(&body_text, Rgba::WHITE);
+    body.next_to(&title, DOWN, 0.6);
+    mobjects.push(body.clone());
+
+    // satu baris LaTeX (hasil numerik pertama yang bisa dikonversi bridge)
+    for (name, src) in &cases {
+        if let Some(ev) = remanim_lang::evaluator(name) {
+            if let Ok(texline) = remanim_lang::bridge::lang_eval_to_latex(ev.as_ref(), src) {
+                if let Ok(m) = MathTex::new(&texline) {
+                    let mut vm = m.into_vmobject();
+                    vm.next_to(&body, DOWN, 0.8);
+                    println!("  latex [{name}]: {texline}");
+                    mobjects.push(vm);
+                    break;
+                }
+            }
+        }
+    }
+
+    std::fs::create_dir_all("output").ok();
+    let px = RasterRenderer::new(FrameSize::hd());
+    match px.save_png(&mobjects, Path::new(out_path)) {
+        Ok(()) => println!("langdemo -> {out_path} ({} vmobject)", mobjects.len()),
+        Err(e) => {
+            eprintln!("render gagal: {e}");
             std::process::exit(1);
         }
     }

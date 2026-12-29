@@ -5,7 +5,6 @@ use std::{fs, path::Path};
 
 #[test]
 fn renders_hello_world_this_is_remanim_frames() {
-    const FPS: u32 = 30;
     const FRAMES: u32 = 90;
     const TEXT: &str = "Hello World, This is ReManim";
 

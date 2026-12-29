@@ -27,4 +27,17 @@ module.exports = {
   latexGlyphCount: native.latexGlyphCount,
   mathmlGlyphCount: native.mathmlGlyphCount,
   latexMatrixInfo: native.latexMatrixInfo,
+  // v1.0.3 — evaluator bahasa matematika (native remanim-lang) + K bytecode
+  langLanguages: native.langLanguages,
+  langEval: native.langEval,
+  langEvalLatex: native.langEvalLatex,
+  langEvalSummary: native.langEvalSummary,
+  haskellEval: native.haskellEval,
+  jEval: native.jEval,
+  kEval: native.kEval,
+  leanEval: native.leanEval,
+  pascalEval: native.pascalEval,
+  perlEval: native.perlEval,
+  kvmDisassemble: native.kvmDisassemble,
+  kvmOpCount: native.kvmOpCount,
 };

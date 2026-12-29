@@ -1,6 +1,8 @@
 /** ReManim native Node.js API. Linux x64 GNU/glibc binary.
  * v1.0.2: tambah kamera 3D, timing LaggedStart, dan counter struktur
- * LaTeX/MathML (parity subset dengan JSR). */
+ * LaTeX/MathML (parity subset dengan JSR).
+ * v1.0.3: tambah evaluator bahasa matematika (Haskell/J/K/Lean/Pascal/Perl,
+ * native remanim-lang) + introspeksi bytecode K (kvm). */
 export type Point3 = readonly [number, number, number];
 export declare function version(): string;
 export declare function lineLength(x1:number,y1:number,z1:number,x2:number,y2:number,z2:number):number;
@@ -36,3 +38,21 @@ export declare function alignCurveCount(curvesA:number,curvesB:number):number;
 export declare function latexGlyphCount(tex:string):number;
 export declare function mathmlGlyphCount(mathml:string):number;
 export declare function latexMatrixInfo(tex:string):number[]|null;
+
+/** v1.0.3 — evaluator bahasa matematika (native remanim-lang).
+ * Hasil = `Display` `LangValue` (Int/Real/Bool/Str/List/Matrix/Unit/Func).
+ * Bahasa tidak dikenal / error evaluasi -> Error dengan pesan interpreter. */
+export declare function langLanguages():string[];
+export declare function langEval(language:string, source:string):string;
+export declare function langEvalLatex(language:string, source:string):string;
+export declare function langEvalSummary(language:string, source:string):string;
+export declare function haskellEval(source:string):string;
+export declare function jEval(source:string):string;
+export declare function kEval(source:string):string;
+export declare function leanEval(source:string):string;
+export declare function pascalEval(source:string):string;
+export declare function perlEval(source:string):string;
+
+/** v1.0.3 — introspeksi bytecode K (kompiler + disassembler kvm) */
+export declare function kvmDisassemble(source:string):string;
+export declare function kvmOpCount(source:string):number;

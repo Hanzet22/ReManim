@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/remanim-core", "crates/remanim-math", "crates/remanim-render", "crates/remanim-scene", "crates/remanim-cli", "bindings/node"]
+members = ["crates/remanim-core", "crates/remanim-math", "crates/remanim-render", "crates/remanim-scene", "crates/remanim-lang", "crates/remanim-cli", "bindings/node"]
 [workspace.package]
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 license = "AGPL-3.0-only"
 repository = "https://github.com/Hanzet22/ReManim"

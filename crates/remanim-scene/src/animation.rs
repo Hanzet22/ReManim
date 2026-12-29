@@ -15,10 +15,13 @@
 //!   digambar di atas scene tanpa mengubah mobjects persisten.
 
 use remanim_core::align::align_data;
+use remanim_core::bezier::CubicBezier;
 use remanim_core::mobject::{Rgba, VMobject};
 use remanim_core::point::{Point3D, UP};
 use remanim_core::rate_functions;
 use remanim_core::shapes::{circle, line, rectangle};
+
+use crate::camera::SceneCamera;
 
 /// Fungsi easing animasi.
 pub type RateFn = fn(f32) -> f32;
@@ -184,6 +187,74 @@ pub enum Animation {
         duration: f32,
         rate_fn: RateFn,
     },
+    /// Padanan `GrowFromCenter`: mobject tumbuh dari 0 di center
+    /// (skala 0 -> 1 tentang center).
+    GrowFromCenter {
+        target: Target,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `GrowFromEdge(direction)`: tumbuh dari titik bounding
+    /// box paling `edge` — skala 0 -> 1 tentang titik kritis itu.
+    GrowFromEdge {
+        target: Target,
+        edge: Point3D,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `SpinInFromNothing`: tumbuh dari 0 sambil berputar
+    /// `angle` (default PI = 180°) dan fade-in.
+    SpinInFromNothing {
+        target: Target,
+        angle: f32,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `FadeTransform(a, b)`: source fade-out sementara target
+    /// fade-in sambil bergeser dari posisi source ke posisinya sendiri
+    /// (crossfade + shift antar posisi).
+    FadeTransform {
+        target: Target,
+        to: VMobject,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `ApplyMatrix(matrix)`: transform affine per titik,
+    /// interpolasi linier entri dari matriks identitas ke `matrix`.
+    ApplyMatrix {
+        target: Target,
+        matrix: [[f32; 2]; 2],
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `MoveAlongPath(path)`: posisi mobject terikat ke path —
+    /// offset = `path.point_at(p) - path.point_at(0)`.
+    MoveAlongPath {
+        target: Target,
+        path: MovePath,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `WiggleOutThenIn`: getar scale + rotate mengikuti rate
+    /// function `wiggle` (env 0 di kedua ujung, bentuk asli kembali).
+    WiggleOutThenIn {
+        target: Target,
+        scale_factor: f32,
+        rotation_angle: f32,
+        wiggles: f32,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    // ---- camera ----
+    /// Padanan `MoveCamera(scene, camera)` / `self.camera.animate`:
+    /// interpolasi zoom/pan/theta/phi kamera scene selama run_time.
+    /// Tidak menyentuh mobjects; kamera efektif dihitung
+    /// [`crate::camera::camera_at_time`].
+    MoveCamera {
+        target: SceneCamera,
+        duration: f32,
+        rate_fn: RateFn,
+    },
     // ---- overlay-only: menghasilkan mobjects sementara di atas scene ----
     /// Padanan `Flash`: letupan garis dari sebuah titik.
     Flash {
@@ -220,6 +291,38 @@ pub enum Animation {
     },
 }
 
+/// Path untuk [`Animation::MoveAlongPath`]: kurva bezier cubic atau
+/// deretan titik (poliline).
+#[derive(Debug, Clone)]
+pub enum MovePath {
+    /// Kurva bezier cubic — posisi = [`CubicBezier::point_at`].
+    Curve(CubicBezier),
+    /// Poliline — posisi terikat proporsional segmen (lerp antar titik).
+    Points(Vec<Point3D>),
+}
+
+impl MovePath {
+    /// Posisi pada progress `t` (0..1; overshoot diekstrapolasi linier
+    /// untuk poliline, bezier mengikuti ekstrapolasi alaminya).
+    pub fn point_at(&self, t: f32) -> Point3D {
+        match self {
+            MovePath::Curve(c) => c.point_at(t),
+            MovePath::Points(pts) => {
+                if pts.is_empty() {
+                    return Point3D::ZERO;
+                }
+                if pts.len() == 1 {
+                    return pts[0];
+                }
+                let f = t * (pts.len() - 1) as f32;
+                let i = (f.floor() as usize).min(pts.len() - 2);
+                let local = f - i as f32;
+                pts[i].lerp(pts[i + 1], local)
+            }
+        }
+    }
+}
+
 impl Animation {
     pub fn duration(&self) -> f32 {
         match self {
@@ -243,6 +346,14 @@ impl Animation {
             | Animation::Rotate { duration, .. }
             | Animation::ScaleInPlace { duration, .. }
             | Animation::Shift { duration, .. }
+            | Animation::GrowFromCenter { duration, .. }
+            | Animation::GrowFromEdge { duration, .. }
+            | Animation::SpinInFromNothing { duration, .. }
+            | Animation::FadeTransform { duration, .. }
+            | Animation::ApplyMatrix { duration, .. }
+            | Animation::MoveAlongPath { duration, .. }
+            | Animation::WiggleOutThenIn { duration, .. }
+            | Animation::MoveCamera { duration, .. }
             | Animation::Flash { duration, .. }
             | Animation::FocusOn { duration, .. }
             | Animation::Circumscribe { duration, .. }
@@ -284,11 +395,61 @@ impl Animation {
         self.duration()
     }
 
+    /// Padanan `self.play(anim, run_time=..., rate_func=...)`: salin
+    /// animasi dengan durasi & rate function baru. Varian tanpa rate
+    /// function (Wait/Flash/FocusOn/Circumscribe) dan [`Animation::Group`]
+    /// hanya durasinya yang di-set.
+    pub fn with_timing(mut self, duration: f32, rate_fn: RateFn) -> Animation {
+        match &mut self {
+            Animation::Create { duration: d, rate_fn: r, .. }
+            | Animation::Write { duration: d, rate_fn: r, .. }
+            | Animation::Unwrite { duration: d, rate_fn: r, .. }
+            | Animation::DrawBorderThenFill { duration: d, rate_fn: r, .. }
+            | Animation::Transform { duration: d, rate_fn: r, .. }
+            | Animation::ReplacementTransform { duration: d, rate_fn: r, .. }
+            | Animation::TransformMatchingTex { duration: d, rate_fn: r, .. }
+            | Animation::TransformMatchingShapes { duration: d, rate_fn: r, .. }
+            | Animation::TransformFromCopy { duration: d, rate_fn: r, .. }
+            | Animation::CrossFade { duration: d, rate_fn: r, .. }
+            | Animation::MoveToTarget { duration: d, rate_fn: r, .. }
+            | Animation::Restore { duration: d, rate_fn: r, .. }
+            | Animation::FadeIn { duration: d, rate_fn: r, .. }
+            | Animation::FadeOut { duration: d, rate_fn: r, .. }
+            | Animation::Indicate { duration: d, rate_fn: r, .. }
+            | Animation::ApplyWave { duration: d, rate_fn: r, .. }
+            | Animation::Rotate { duration: d, rate_fn: r, .. }
+            | Animation::ScaleInPlace { duration: d, rate_fn: r, .. }
+            | Animation::Shift { duration: d, rate_fn: r, .. }
+            | Animation::GrowFromCenter { duration: d, rate_fn: r, .. }
+            | Animation::GrowFromEdge { duration: d, rate_fn: r, .. }
+            | Animation::SpinInFromNothing { duration: d, rate_fn: r, .. }
+            | Animation::FadeTransform { duration: d, rate_fn: r, .. }
+            | Animation::ApplyMatrix { duration: d, rate_fn: r, .. }
+            | Animation::MoveAlongPath { duration: d, rate_fn: r, .. }
+            | Animation::WiggleOutThenIn { duration: d, rate_fn: r, .. }
+            | Animation::MoveCamera { duration: d, rate_fn: r, .. } => {
+                *d = duration;
+                *r = rate_fn;
+            }
+            Animation::Wait { duration: d, .. }
+            | Animation::Flash { duration: d, .. }
+            | Animation::FocusOn { duration: d, .. }
+            | Animation::Circumscribe { duration: d, .. }
+            | Animation::Group { duration: d, .. } => {
+                *d = duration;
+            }
+        }
+        self
+    }
+
     /// Daftar index mobject yang jadi target animasi. `None` = tidak
-    /// memodifikasi mobjects persisten (overlay / Wait).
+    /// memodifikasi mobjects persisten (overlay / Wait / kamera).
     fn target_indices(&self, count: usize) -> Option<Vec<usize>> {
         match self {
-            Animation::Wait { .. } | Animation::Flash { .. } | Animation::FocusOn { .. } => None,
+            Animation::Wait { .. }
+            | Animation::Flash { .. }
+            | Animation::FocusOn { .. }
+            | Animation::MoveCamera { .. } => None,
             Animation::Circumscribe { target, .. } => Some(indices_of(*target, count)),
             Animation::Transform { target, .. }
             | Animation::ReplacementTransform { target, .. }
@@ -308,7 +469,14 @@ impl Animation {
             | Animation::ApplyWave { target, .. }
             | Animation::Rotate { target, .. }
             | Animation::ScaleInPlace { target, .. }
-            | Animation::Shift { target, .. } => Some(indices_of(*target, count)),
+            | Animation::Shift { target, .. }
+            | Animation::GrowFromCenter { target, .. }
+            | Animation::GrowFromEdge { target, .. }
+            | Animation::SpinInFromNothing { target, .. }
+            | Animation::FadeTransform { target, .. }
+            | Animation::ApplyMatrix { target, .. }
+            | Animation::MoveAlongPath { target, .. }
+            | Animation::WiggleOutThenIn { target, .. } => Some(indices_of(*target, count)),
             Animation::Group { .. } => None, // diekspansi di compile_timeline
         }
     }
@@ -398,11 +566,15 @@ pub fn compile_timeline(initial: &[VMobject], animations: &[Animation]) -> Vec<T
     entries
 }
 
-/// State frame: mobjects persisten + overlays sementara.
+/// State frame: mobjects persisten + overlays sementara + kamera
+/// efektif (identitas bila tidak ada MoveCamera).
 #[derive(Debug, Clone, Default)]
 pub struct FrameState {
     pub mobjects: Vec<VMobject>,
     pub overlays: Vec<VMobject>,
+    /// Kamera efektif pada waktu frame (interpolasi MoveCamera) —
+    /// default identitas = tanpa efek proyeksi.
+    pub camera: SceneCamera,
 }
 
 /// Hitung state mobjects + overlays pada waktu `t` (detik) sepanjang
@@ -452,11 +624,14 @@ pub fn build_frame(initial: &[VMobject], entries: &[TimelineEntry], t: f32) -> F
                 continue;
             }
             Animation::Wait { .. } => continue,
+            // MoveCamera: kamera dihitung oleh Scene (camera_at_time),
+            // frame ini tidak menyentuh mobjects.
+            Animation::MoveCamera { .. } => continue,
             Animation::Group { .. } => continue, // tidak pernah sampai sini
             _ => {}
         }
 
-        let eased = (anim_rate(anim))(p);
+        let eased = (animation_rate(anim))(p);
         let indices = anim.target_indices(current.len());
         if let Some(list) = indices {
             for i in list {
@@ -470,6 +645,7 @@ pub fn build_frame(initial: &[VMobject], entries: &[TimelineEntry], t: f32) -> F
     FrameState {
         mobjects: current,
         overlays,
+        camera: crate::camera::camera_at_time(&SceneCamera::default(), entries, t),
     }
 }
 
@@ -483,7 +659,8 @@ pub fn build_frame_mobjects(
     build_frame(initial, &entries, t).mobjects
 }
 
-fn anim_rate(a: &Animation) -> RateFn {
+/// Rate function suatu animasi (linear untuk overlay/Wait/kamera).
+pub fn animation_rate(a: &Animation) -> RateFn {
     match a {
         Animation::Create { rate_fn, .. }
         | Animation::Write { rate_fn, .. }
@@ -503,7 +680,15 @@ fn anim_rate(a: &Animation) -> RateFn {
         | Animation::ApplyWave { rate_fn, .. }
         | Animation::Rotate { rate_fn, .. }
         | Animation::ScaleInPlace { rate_fn, .. }
-        | Animation::Shift { rate_fn, .. } => *rate_fn,
+        | Animation::Shift { rate_fn, .. }
+        | Animation::GrowFromCenter { rate_fn, .. }
+        | Animation::GrowFromEdge { rate_fn, .. }
+        | Animation::SpinInFromNothing { rate_fn, .. }
+        | Animation::FadeTransform { rate_fn, .. }
+        | Animation::ApplyMatrix { rate_fn, .. }
+        | Animation::MoveAlongPath { rate_fn, .. }
+        | Animation::WiggleOutThenIn { rate_fn, .. }
+        | Animation::MoveCamera { rate_fn, .. } => *rate_fn,
         Animation::Flash { .. } | Animation::FocusOn { .. } | Animation::Circumscribe { .. } => {
             rate_functions::linear
         }
@@ -716,6 +901,101 @@ impl Animation {
                 out.shift(*vector * p);
                 out
             }
+            Animation::GrowFromCenter { .. } => {
+                let c = m.center();
+                m.mapped(|pt| c + (pt - c) * p)
+            }
+            Animation::GrowFromEdge { edge, .. } => {
+                // titik kritis bounding box ke arah `edge` (padanan
+                // `get_bounding_box_point(direction)` Manim)
+                let (min, max) = match m.bounding_box() {
+                    Some(b) => b,
+                    None => return m.clone(),
+                };
+                let about = Point3D::new(
+                    if edge.x > 0.0 {
+                        max.x
+                    } else if edge.x < 0.0 {
+                        min.x
+                    } else {
+                        (min.x + max.x) / 2.0
+                    },
+                    if edge.y > 0.0 {
+                        max.y
+                    } else if edge.y < 0.0 {
+                        min.y
+                    } else {
+                        (min.y + max.y) / 2.0
+                    },
+                    if edge.z > 0.0 {
+                        max.z
+                    } else if edge.z < 0.0 {
+                        min.z
+                    } else {
+                        (min.z + max.z) / 2.0
+                    },
+                );
+                m.mapped(|pt| about + (pt - about) * p)
+            }
+            Animation::SpinInFromNothing { angle, .. } => {
+                let mut out = m.clone();
+                let c = m.center();
+                out.rotate_about_center(*angle * p);
+                out.scale_about(p, c);
+                out.stroke_opacity *= p;
+                out.fill_opacity *= p;
+                for sub in &mut out.submobjects {
+                    sub.scale_opacity(p);
+                }
+                out
+            }
+            Animation::FadeTransform { to, .. } => {
+                // source fade-out di posisinya; target fade-in sambil
+                // bergeser dari posisi source ke posisinya sendiri
+                let mut src = m.clone();
+                src.scale_opacity(1.0 - p);
+                let mut dst = to.clone();
+                let delta = m.center() - to.center();
+                dst.shift(delta * (1.0 - p));
+                dst.scale_opacity(p);
+                VMobject::vgroup(vec![src, dst])
+            }
+            Animation::ApplyMatrix { matrix, .. } => {
+                // interpolasi linier entri: identitas -> matrix
+                let m00 = 1.0 + (matrix[0][0] - 1.0) * p;
+                let m01 = matrix[0][1] * p;
+                let m10 = matrix[1][0] * p;
+                let m11 = 1.0 + (matrix[1][1] - 1.0) * p;
+                m.mapped(|pt| {
+                    Point3D::new(
+                        m00 * pt.x + m01 * pt.y,
+                        m10 * pt.x + m11 * pt.y,
+                        pt.z,
+                    )
+                })
+            }
+            Animation::MoveAlongPath { path, .. } => {
+                // posisi terikat ke progress path
+                let delta = path.point_at(p) - path.point_at(0.0);
+                let mut out = m.clone();
+                out.shift(delta);
+                out
+            }
+            Animation::WiggleOutThenIn {
+                scale_factor,
+                rotation_angle,
+                wiggles,
+                ..
+            } => {
+                // env wiggle = 0 di kedua ujung -> bentuk asli kembali
+                let w = rate_functions::wiggle(p, *wiggles);
+                let f = 1.0 + scale_factor * w;
+                let c = m.center();
+                let mut out = m.mapped(|pt| c + (pt - c) * f);
+                out.rotate_about_center(*rotation_angle * w);
+                out
+            }
+            Animation::MoveCamera { .. } => m.clone(),
             Animation::Flash { .. }
             | Animation::FocusOn { .. }
             | Animation::Circumscribe { .. } => m.clone(),
@@ -989,6 +1269,88 @@ pub mod builders {
             target: Target::Index(target),
             vector,
             duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `GrowFromCenter(mobj)` — duration 0.5.
+    pub fn grow_from_center(target: usize) -> Animation {
+        Animation::GrowFromCenter {
+            target: Target::Index(target),
+            duration: 0.5,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `GrowFromEdge(mobj, direction)` — duration 0.5.
+    pub fn grow_from_edge(target: usize, edge: Point3D) -> Animation {
+        Animation::GrowFromEdge {
+            target: Target::Index(target),
+            edge,
+            duration: 0.5,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `SpinInFromNothing(mobj)` — putar 180° + fade-in,
+    /// duration 1.0.
+    pub fn spin_in_from_nothing(target: usize) -> Animation {
+        Animation::SpinInFromNothing {
+            target: Target::Index(target),
+            angle: std::f32::consts::PI,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `FadeTransform(a, b)` — duration 1.5.
+    pub fn fade_transform(target: usize, to: VMobject) -> Animation {
+        Animation::FadeTransform {
+            target: Target::Index(target),
+            to,
+            duration: 1.5,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `ApplyMatrix(mobj, matrix)` — duration 1.0.
+    pub fn apply_matrix(target: usize, matrix: [[f32; 2]; 2]) -> Animation {
+        Animation::ApplyMatrix {
+            target: Target::Index(target),
+            matrix,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `MoveAlongPath(mobj, path)` — duration 1.0.
+    pub fn move_along_path(target: usize, path: MovePath) -> Animation {
+        Animation::MoveAlongPath {
+            target: Target::Index(target),
+            path,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `WiggleOutThenIn(mobj)` — duration 2.0, rate linear
+    /// (envelope `wiggle` yang menangani naik-turun).
+    pub fn wiggle_out_then_in(target: usize) -> Animation {
+        Animation::WiggleOutThenIn {
+            target: Target::Index(target),
+            scale_factor: 1.1,
+            rotation_angle: 0.1 * std::f32::consts::TAU,
+            wiggles: 2.0,
+            duration: 2.0,
+            rate_fn: rate_functions::linear,
+        }
+    }
+
+    /// Padanan `MoveCamera(scene, camera)` — interpolasi kamera scene.
+    pub fn move_camera(target: SceneCamera, duration: f32) -> Animation {
+        Animation::MoveCamera {
+            target,
+            duration,
             rate_fn: rate_functions::smooth,
         }
     }
@@ -1485,5 +1847,360 @@ mod tests {
         let m1 = rt.apply_to(&s, 0.5);
         let m2 = tr.apply_to(&s, 0.5);
         assert_eq!(m1.num_curves(), m2.num_curves());
+    }
+
+    // ------------------------------------------------------------------
+    // Animasi baru
+    // ------------------------------------------------------------------
+
+    fn approx_pt(a: Point3D, b: Point3D) -> bool {
+        (a - b).length() < 1e-4
+    }
+
+    #[test]
+    fn grow_from_center_scales_from_dot_to_full() {
+        let s = square(2.0);
+        let a = builders::grow_from_center(0);
+        let p0 = a.apply_to(&s, 0.0);
+        let (mn, mx) = p0.bounding_box().unwrap();
+        assert!(
+            (mx - mn).length() < 1e-4,
+            "p=0: seluruh titik di center (dot)"
+        );
+        let mid = a.apply_to(&s, 0.5);
+        let (mn, mx) = mid.bounding_box().unwrap();
+        assert!((mx.x - mn.x - 1.0).abs() < 1e-4, "p=0.5: separuh ukuran");
+        let p1 = a.apply_to(&s, 1.0);
+        assert!((p1.width() - 2.0).abs() < 1e-4, "p=1: ukuran penuh");
+        assert!(
+            approx_pt(p1.center(), s.center()),
+            "center tetap di tempatnya"
+        );
+    }
+
+    #[test]
+    fn grow_from_edge_scales_about_edge_point() {
+        let s = square(2.0); // bbox (-1,-1)..(1,1)
+        let a = builders::grow_from_edge(0, Point3D::new(1.0, 0.0, 0.0)); // kanan
+        let p0 = a.apply_to(&s, 0.0);
+        // seluruh titik runtuh ke titik kritis kanan (1, 0)
+        assert!(approx_pt(p0.center(), Point3D::new(1.0, 0.0, 0.0)));
+        let p1 = a.apply_to(&s, 1.0);
+        let (mn, _) = p1.bounding_box().unwrap();
+        assert!(
+            (mn.x - (-1.0)).abs() < 1e-4,
+            "p=1: tepi kanan tetap menempel, kembali ke bentuk asli"
+        );
+        let mid = a.apply_to(&s, 0.5);
+        let (mn, mx) = mid.bounding_box().unwrap();
+        assert!(
+            (mx.x - 1.0).abs() < 1e-4 && (mx.x - mn.x - 1.0).abs() < 1e-4,
+            "p=0.5: tumbuh dari tepi kanan"
+        );
+    }
+
+    #[test]
+    fn spin_in_from_nothing_rotates_and_fades() {
+        let l = line(Point3D::ZERO, Point3D::new(2.0, 0.0, 0.0));
+        let a = builders::spin_in_from_nothing(0);
+        let p0 = a.apply_to(&l, 0.0);
+        assert!(
+            p0.stroke_opacity < 0.01 && p0.fill_opacity < 0.01,
+            "p=0: invisible"
+        );
+        let (mn0, mx0) = p0.bounding_box().unwrap();
+        assert!(
+            (mx0 - mn0).length() < 1e-4,
+            "p=0: runtuh di center (bbox degenerate)"
+        );
+        let mid = a.apply_to(&l, 0.5);
+        assert!(
+            mid.stroke_opacity > 0.4 && mid.stroke_opacity < 0.6,
+            "p=0.5: setengah terlihat"
+        );
+        let p1 = a.apply_to(&l, 1.0);
+        assert!(p1.stroke_opacity > 0.99, "p=1: opacity penuh");
+        // diputar PI tentang center (1,0): anchor awal (0,0) -> (2,0)
+        let pts = p1.points();
+        assert!(
+            approx_pt(pts[0], Point3D::new(2.0, 0.0, 0.0)),
+            "rotasi 180°: {pts:?}"
+        );
+        assert!(approx_pt(pts[3], Point3D::ZERO));
+    }
+
+    #[test]
+    fn fade_transform_crossfades_with_shift() {
+        let src = square(2.0); // center (0,0)
+        let mut dst = circle(Point3D::ZERO, 1.0);
+        dst.move_to(Point3D::new(4.0, 0.0, 0.0));
+        let a = Animation::FadeTransform {
+            target: Target::Index(0),
+            to: dst,
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let p0 = a.apply_to(&src, 0.0);
+        assert_eq!(p0.submobjects.len(), 2);
+        assert!(p0.submobjects[0].stroke_opacity > 0.99, "source terlihat");
+        assert!(p0.submobjects[1].stroke_opacity < 0.01, "target invisible");
+        assert!(
+            approx_pt(p0.submobjects[1].center(), src.center()),
+            "p=0: target masih di posisi source"
+        );
+        let mid = a.apply_to(&src, 0.5);
+        assert!(
+            (mid.submobjects[0].stroke_opacity - 0.5).abs() < 1e-6
+                && (mid.submobjects[1].stroke_opacity - 0.5).abs() < 1e-6,
+            "p=0.5: crossfade setengah"
+        );
+        // target setengah jalan menuju posisinya sendiri
+        assert!(
+            (mid.submobjects[1].center().x - 2.0).abs() < 1e-4,
+            "p=0.5: target di x=2"
+        );
+        let p1 = a.apply_to(&src, 1.0);
+        assert!(p1.submobjects[0].stroke_opacity < 0.01, "source hilang");
+        assert!(p1.submobjects[1].stroke_opacity > 0.99, "target muncul");
+        assert!(
+            approx_pt(p1.submobjects[1].center(), Point3D::new(4.0, 0.0, 0.0)),
+            "p=1: target di posisi sendiri"
+        );
+    }
+
+    #[test]
+    fn apply_matrix_transforms_points_progressively() {
+        // garis dengan anchor jelas: (-1,-1) -> (1,-1) (anchor di
+        // points[0] dan points[3])
+        let s = line(Point3D::new(-1.0, -1.0, 0.0), Point3D::new(1.0, -1.0, 0.0));
+        // matriks swap: (x, y) -> (y, x)
+        let matrix = [[0.0f32, 1.0], [1.0, 0.0]];
+        let a = builders::apply_matrix(0, matrix);
+        let p0 = a.apply_to(&s, 0.0);
+        assert!(
+            approx_pt(p0.points()[0], s.points()[0]),
+            "p=0: identitas (tak berubah)"
+        );
+        let mid = a.apply_to(&s, 0.5);
+        // entri di t=0.5: [[0.5, 0.5], [0.5, 0.5]] -> titik (1,-1) -> (0,0)
+        let q = mid.points()[3];
+        assert!(approx_pt(q, Point3D::ZERO), "p=0.5 entri setengah: {q:?}");
+        let p1 = a.apply_to(&s, 1.0);
+        // (x, y) -> (y, x): anchor awal (-1,-1) tetap; anchor akhir
+        // (1,-1) -> (-1,1)
+        let pts = p1.points();
+        assert!(approx_pt(pts[0], Point3D::new(-1.0, -1.0, 0.0)));
+        assert!(approx_pt(pts[3], Point3D::new(-1.0, 1.0, 0.0)));
+    }
+
+    #[test]
+    fn move_along_path_curve_binds_position_to_t() {
+        let s = square(2.0);
+        let path = remanim_core::bezier::CubicBezier {
+            p0: Point3D::ZERO,
+            p1: Point3D::new(1.0, 0.0, 0.0),
+            p2: Point3D::new(2.0, 0.0, 0.0),
+            p3: Point3D::new(3.0, 0.0, 0.0),
+        };
+        let a = Animation::MoveAlongPath {
+            target: Target::Index(0),
+            path: MovePath::Curve(path),
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let p0 = a.apply_to(&s, 0.0);
+        assert!(
+            approx_pt(p0.center(), s.center()),
+            "p=0: offset nol (di tempat)"
+        );
+        let mid = a.apply_to(&s, 0.5);
+        // path(0.5) = 1.5, path(0) = 0 -> shift x +1.5
+        assert!((mid.center().x - 1.5).abs() < 1e-4, "p=0.5: x = 1.5");
+        assert!(
+            (mid.width() - 2.0).abs() < 1e-4,
+            "bentuk tidak berubah"
+        );
+        let p1 = a.apply_to(&s, 1.0);
+        assert!((p1.center().x - 3.0).abs() < 1e-4, "p=1: ujung path");
+    }
+
+    #[test]
+    fn move_along_path_points_polyline() {
+        let s = square(2.0);
+        let a = Animation::MoveAlongPath {
+            target: Target::Index(0),
+            path: MovePath::Points(vec![
+                Point3D::ZERO,
+                Point3D::new(2.0, 0.0, 0.0),
+                Point3D::new(2.0, 2.0, 0.0),
+            ]),
+            duration: 1.0,
+            rate_fn: rate_functions::linear,
+        };
+        let mid = a.apply_to(&s, 0.5);
+        // t=0.5 -> tepat titik tengah poliline (2, 0)
+        assert!(
+            approx_pt(mid.center(), Point3D::new(2.0, 0.0, 0.0)),
+            "p=0.5: {mid:?}"
+        );
+        let p1 = a.apply_to(&s, 1.0);
+        assert!(
+            approx_pt(p1.center(), Point3D::new(2.0, 2.0, 0.0)),
+            "p=1: ujung poliline"
+        );
+    }
+
+    #[test]
+    fn move_path_point_at_helpers() {
+        let curve = MovePath::Curve(remanim_core::bezier::CubicBezier {
+            p0: Point3D::ZERO,
+            p1: Point3D::new(1.0, 0.0, 0.0),
+            p2: Point3D::new(2.0, 0.0, 0.0),
+            p3: Point3D::new(3.0, 0.0, 0.0),
+        });
+        assert!(approx_pt(curve.point_at(0.0), Point3D::ZERO));
+        assert!(approx_pt(curve.point_at(1.0), Point3D::new(3.0, 0.0, 0.0)));
+        let pts = MovePath::Points(vec![Point3D::ZERO, Point3D::new(4.0, 0.0, 0.0)]);
+        assert!(approx_pt(pts.point_at(0.25), Point3D::new(1.0, 0.0, 0.0)));
+        assert!(approx_pt(pts.point_at(0.0), Point3D::ZERO));
+        // path kosong -> origin (aman)
+        assert!(approx_pt(MovePath::Points(vec![]).point_at(0.5), Point3D::ZERO));
+    }
+
+    #[test]
+    fn wiggle_out_then_in_shakes_and_returns() {
+        let s = square(2.0);
+        let a = builders::wiggle_out_then_in(0);
+        let p0 = a.apply_to(&s, 0.0);
+        assert!(
+            approx_pt(p0.points()[0], s.points()[0]),
+            "p=0: bentuk asli"
+        );
+        let mid = a.apply_to(&s, 0.25);
+        // t=0.25: wiggle = 0.5 -> scale 1 + 1.1*0.5 = 1.55; rotasi
+        // 0.1*TAU*0.5 rad. Diagonal bbox persegi ter-rotasi: s(|cos|+|sin|)*sqrt2
+        let (mn, mx) = mid.bounding_box().unwrap();
+        let diag = (mx - mn).length();
+        let th = 0.1 * std::f32::consts::TAU * 0.5;
+        let expected = 3.1 * (th.cos() + th.sin()) * (2.0f32).sqrt();
+        assert!(
+            (diag - expected).abs() < 1e-2,
+            "p=0.25: diagonal ter-scale saat getar (diag = {diag}, want {expected})"
+        );
+        // dirotasi sedikit: anchor pertama tak lagi di (-1,-1)
+        assert!(!approx_pt(mid.points()[0], s.points()[0]));
+        let p1 = a.apply_to(&s, 1.0);
+        assert!(
+            approx_pt(p1.points()[0], s.points()[0]),
+            "p=1: kembali persis bentuk asli"
+        );
+    }
+
+    #[test]
+    fn new_anims_not_started_do_not_touch_state() {
+        // animasi yang belum mulai tidak mengubah mobjects (regresi
+        // bug timeline) — cek untuk varian baru.
+        let s = square(2.0);
+        let target = circle(Point3D::ZERO, 1.5);
+        let anims = vec![
+            builders::wait(1.0),
+            builders::grow_from_center(0),
+            builders::grow_from_edge(0, Point3D::new(0.0, -1.0, 0.0)),
+            builders::spin_in_from_nothing(0),
+            builders::fade_transform(0, target.clone()),
+            builders::apply_matrix(0, [[2.0, 0.0], [0.0, 2.0]]),
+            Animation::MoveAlongPath {
+                target: Target::Index(0),
+                path: MovePath::Points(vec![Point3D::new(5.0, 5.0, 0.0)]),
+                duration: 1.0,
+                rate_fn: rate_functions::linear,
+            },
+            builders::wiggle_out_then_in(0),
+        ];
+        let entries = compile_timeline(&[s.clone()], &anims);
+        let f = build_frame(&[s.clone()], &entries, 0.5); // semua belum mulai
+        assert_eq!(
+            f.mobjects[0].family_curve_count(),
+            s.family_curve_count(),
+            "jumlah kurva utuh"
+        );
+        let (mn, mx) = f.mobjects[0].bounding_box().unwrap();
+        let (sn, sx) = s.bounding_box().unwrap();
+        assert!(
+            approx_pt(mn, sn) && approx_pt(mx, sx),
+            "posisi & ukuran asli saat belum mulai"
+        );
+        assert!((f.mobjects[0].stroke_opacity - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn new_anims_complete_to_stable_end_states() {
+        // setelah semua animasi selesai, mobject kembali utuh & terlihat
+        // (matriks dipilih rotasi 90° — persegi invarian, ukuran tetap).
+        let s = square(2.0);
+        let anims = vec![
+            builders::grow_from_center(0),
+            builders::spin_in_from_nothing(0),
+            builders::apply_matrix(0, [[0.0, -1.0], [1.0, 0.0]]),
+            builders::wiggle_out_then_in(0),
+        ];
+        let entries = compile_timeline(&[s.clone()], &anims);
+        let f = build_frame(&[s.clone()], &entries, 100.0);
+        assert!(
+            (f.mobjects[0].width() - 2.0).abs() < 1e-4,
+            "grow+wiggle kembali ke ukuran asli (width {})",
+            f.mobjects[0].width()
+        );
+        assert!(
+            (f.mobjects[0].stroke_opacity - 1.0).abs() < 1e-6,
+            "spin-in selesai: opacity penuh"
+        );
+    }
+
+    #[test]
+    fn move_camera_animation_does_not_touch_mobjects() {
+        // MoveCamera di timeline tidak mengubah mobjects & kamera
+        // tersedia di FrameState.
+        let s = square(2.0);
+        let cam_target = SceneCamera {
+            zoom: 3.0,
+            pan: Point3D::new(1.0, 1.0, 0.0),
+            theta: 0.0,
+            phi: 0.0,
+        };
+        let anims = vec![builders::move_camera(cam_target, 2.0)];
+        let entries = compile_timeline(&[s.clone()], &anims);
+        let f = build_frame(&[s.clone()], &entries, 1.0);
+        assert_eq!(
+            f.mobjects[0].family_curve_count(),
+            s.family_curve_count(),
+            "mobjects tak tersentuh"
+        );
+        assert!(
+            (f.camera.zoom - 2.0).abs() < 1e-4,
+            "camera di FrameState diinterpolasi (zoom {})",
+            f.camera.zoom
+        );
+        let _ = cam_target;
+    }
+
+    #[test]
+    fn with_timing_overrides_leaf_and_group() {
+        let leaf = builders::grow_from_center(0).with_timing(2.5, rate_functions::linear);
+        assert!((leaf.duration() - 2.5).abs() < 1e-6);
+        match leaf {
+            Animation::GrowFromCenter { rate_fn, .. } => {
+                assert!(rate_fn as *const () as usize == rate_functions::linear as *const () as usize);
+            }
+            other => panic!("varian salah: {other:?}"),
+        }
+        let group = builders::lagged_start(vec![builders::fade_in(0)], 0.5)
+            .with_timing(5.0, rate_functions::smooth);
+        assert!(
+            (group.total_duration() - 5.0).abs() < 1e-6,
+            "group: duration override menang"
+        );
+        let wait = Animation::Wait { duration: 1.0 }.with_timing(7.0, rate_functions::smooth);
+        assert!((wait.duration() - 7.0).abs() < 1e-6);
     }
 }

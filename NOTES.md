@@ -141,14 +141,17 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - [x] Ekspansi math (matrix envs, 150+ simbol, KaTeX errors, mtable) — Fase 7
 - [x] Custom font API (FontSpec/FontManager/FontStack, font=, weight/slant) — Fase 7
 - [x] Coverage: docs/COVERAGE.md + CI cargo-llvm-cov — Fase 7
-- [x] Binding NPM (napi-rs) — subset portable diperluas 1.0.2
-- [x] Binding JSR — subset portable diperluas 1.0.2
+- [x] Binding NPM (napi-rs) — subset portable diperluas 1.0.2, + lang evaluators 1.0.3
+- [x] Binding JSR — subset portable diperluas 1.0.2, + formatting subset bahasa 1.0.3
+- [x] GPU offscreen OpenGL + Vulkan (feature-gated, headless) — Fase 8
+- [x] PhotoExporter (PNG transparan + JPEG) + RenderConfig (WebM/GIF/PngSeq) — Fase 8
+- [x] Interpreter bahasa (Haskell/J/K/Lean/Pascal/Perl) + K compiler/VM — Fase 8
 - [ ] Mode interaktif ala ManimGL (winit + wgpu) — Excluded, lihat docs/COVERAGE.md
 
 ## Catatan Pengembangan
 - Branch utama: `main`
-- Branch pengembangan aktif: `dev/rust-core`
-- Update terakhir: 2026-12-23
+- Branch pengembangan aktif: `dev/v1.0.3-gpu-lang`
+- Update terakhir: 2026-12-29
 
 ## Progress Fase 7 (2026-12-23) — Port 3D + Morphing + Animation lanjutan + Coverage (v1.0.2)
 
@@ -235,3 +238,79 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 - MP4: demo 3.4s, orbit 2.0s, morph 4.5s (ffprobe verified)
 - PNG demo: 3d.png (sphere/cube/axes shaded), matrix.png (paren/brace/bar),
   font.png (DejaVu via FontSpec)
+
+## Progress Fase 8 (2026-12-29) — GPU, Photo/Video, Bahasa, Registry (v1.0.3)
+
+### GPU render (remanim-render::gpu) — feature-gated, non-default
+- Backend `GlRenderer` (OpenGL via `glow`, feature `opengl`) dan
+  `VkRenderer` (Vulkan via `ash`, feature `vulkan`; shader GLSL ->
+  SPIR-V lewat `naga`) — keduanya **headless offscreen** (FBO), bukan
+  jendela interaktif; dependency native besar jadi tidak default
+- Probe runtime: `probe_vulkan()` / `probe_opengl()` / `probe_all()`
+  (`GpuCapabilities`), `SoftwareGpuFallback` (raster CPU) untuk jalur
+  tanpa GPU, `GpuFrame::to_png_bytes`
+- Konversi mobject: `mesh_from_vmobject(_target/_camera)` — stroke
+  polyline + fill triangulated (ear-clip/fan), matriks kamera/2D
+- Renderer raster CPU tetap default dan deterministik; jendela interaktif
+  winit/wgpu tetap Excluded (docs/COVERAGE.md §11)
+
+### Photo & video export (remanim-render)
+- `PhotoExporter` + `PhotoConfig`: PNG transparan (alpha) + JPEG baru
+  (via `jpeg-encoder`), tanpa ffmpeg — `png_bytes`, `jpeg_bytes`,
+  `save_png`, `save_jpeg`
+- `RenderConfig{width, height, fps, quality, container}`: `Quality`
+  (Low/Medium/High/Ultra -> CRF 28/23/18/12) dan `Container`
+  (Mp4/WebM/Gif/PngSeq) — `VideoWriter::with_config`,
+  `encode_with_callback` (progres per frame), `encode_png_sequence`,
+  `probe_ffmpeg()`
+
+### Math stack & scene (fase lanjutan dari agent lain)
+- Math: env `align`/`equation`, `dfrac/tfrac`, `overbrace/underbrace`,
+  `phantom`, `operatorname` + font variants, `overset/underset/substack`,
+  limits `lim/sum`, prime, `not=`, KaTeX error kinds baru +
+  `validate_katex`, MathML `mstyle/merror/menclose/munderover` +
+  konverter `latex_to_mathml()`/`mathml_to_latex()`, escape
+  `\% \& \_ \# \{ \} \texttt \textbackslash …`
+- Core: warna Manim (`BLUE_C` dll, `interpolate_color`), mobjects baru
+  (arrow, brace, ellipse, annulus, sector, star, regular_polygon, angle),
+  `NumberLine`/`Axes` (c2p/p2c/plot), `parametric_function`,
+  `simpson_integral`, `ValueTracker`
+- Scene: updater system + ValueTracker scene, animasi baru
+  (GrowFromCenter/Edge, SpinInFromNothing, FadeTransform, ApplyMatrix,
+  MoveAlongPath, WiggleOutThenIn, MoveCamera), `SceneCamera`,
+  `play_with/wait/clear`
+
+### Bahasa matematika (crate baru `remanim-lang`)
+- Interpreter/evaluator: Haskell (subset ekspresi murni), J (array tacit
+  ala APL), K, Lean (aritmetika Nat `#eval`), Pascal (program klasik),
+  Perl — kontrak `LangEval{ name(), eval() }` + `LangValue` universal
+  (Int/Real/Bool/Str/List/Matrix/Unit/Func) + `LangError` berposisi
+- **K via kompiler**: `kvm::{compile, compile_ast, KBytecode, Kvm::run,
+  disassemble}` — stack VM iteratif (frame eksplisit), lambda + each/
+  over/scan, `$[c;t;f]` via Jmp, step limit 1jt ops anti-infinite-loop
+- Bridge ke math: `lang_value_to_latex` (List/Matrix -> pmatrix),
+  `lang_summary`, `lang_eval_to_latex`, `escape_latex`
+- CLI: `lang <lang> <source|--file> [--latex]`, `kdis <source>`,
+  `langdemo [out.png]` (demo visual multi-bahasa)
+
+### Distribusi 3 registry — sinkron 1.0.3
+- bindings/node (napi): +12 fungsi baru — lang_languages, lang_eval,
+  lang_eval_latex, lang_eval_summary, wrapper per bahasa (haskell/j/k/
+  lean/pascal/perl _eval), kvm_disassemble, kvm_op_count (+3 test Rust)
+- npm: index.js/index.d.ts + smoke test v1.0.3 (assert j_eval/k_eval/
+  kvm_disassemble); README tabel + section "Math-language interpreters"
+- JSR: `LANGUAGES`, tipe `LangValue`, port TS murni `escapeLatex` +
+  `langValueToLatex` (mirror bridge); interpreter tetap Rust native —
+  test suite kini dual-runtime (Deno `deno test` + Node
+  `node --experimental-strip-types tests/mod_test.ts`, helper asersi
+  inline dependency-free); `npm pack --dry-run` + `jsr publish
+  --dry-run` hijau
+- Docs: README (What's new 1.0.3 + tabel kemampuan + contoh CLI),
+  docs/COVERAGE.md (GPU §11, Bahasa §12, photo/video §8, exclusions),
+  workflows (validate: cargo check feature GPU; publish-npm: artifact 1.0.3)
+
+### Verifikasi end-to-end
+- 718 unit test hijau (`cargo test --workspace`): core 110, math 191,
+  lang 285, scene 66, render 50, cli 9, bindings 6, doc-test 1
+- npm smoke test hijau (addon native 1.0.3); JSR test hijau (10 test,
+  Node + Deno); `jsr publish --dry-run` sukses (no slow types)

@@ -5,19 +5,28 @@
 //! error-nya jadi gaya KaTeX dengan saran perintah).
 //!
 //! Subset yang didukung:
-//! - grup `{...}`, subscript `_`, superscript `^`
+//! - grup `{...}`, subscript `_`, superscript `^`, prime `'` dan `\prime`
 //! - `\frac \dfrac \tfrac \cfrac \sqrt \binom \choose \sqrt[n]{}`
 //! - environment matriks: `\begin{matrix|pmatrix|bmatrix|Bmatrix|
 //!   vmatrix|cases|array} ... \end{...}` dengan `&` dan `\\`
+//! - environment align: `\begin{align|align*|aligned|equation|gather}`
+//!   (baris `\\` dikumpulkan jadi [`MathNode::Stack`], `&` diabaikan)
+//! - `\displaystyle` / `\textstyle` (per grup, sisanya group)
+//! - `\overbrace{..}^{..}` / `\underbrace{..}_{..}`
+//! - `\overline \underline \phantom \hphantom \not`
+//! - `\operatorname \mathrm \mathbf \mathit \mathsf` (varian font)
+//! - `\overset \underset \stackrel \substack`
+//! - big-ops dengan limits: `\lim \sum \prod \max ...` (under/over saat
+//!   display style, di samping saat inline)
+//! - `\left( \right) \middle| \bigl \Bigl \biggr ...`
 //! - accent: `\hat \bar \dot \ddot \tilde \vec`
-//! - `\text \mathrm \mathbf \mathit \operatorname \mathbb`
-//! - `\left( \right)` + spasi `\, \; \: \! \quad \qquad`
+//! - `\text \mathbb`
 //! - 150+ simbol (`\pi \sum \int \oplus \subseteq \Rightarrow ...`)
 
 use crate::node::{classify, MathNode, MatrixDelim, SymbolClass};
 
 #[derive(Debug, Clone, PartialEq)]
-enum Tok {
+pub(crate) enum Tok {
     Char(char),
     Command(String),
     Open,
@@ -67,6 +76,10 @@ pub const KNOWN_COMMANDS: &[&str] = &[
     "mathrm",
     "mathbf",
     "mathit",
+    "texttt",
+    "textbackslash",
+    "textasciitilde",
+    "textasciicircum",
     "mathbb",
     "operatorname",
     "left",
@@ -259,6 +272,59 @@ pub const KNOWN_COMMANDS: &[&str] = &[
     "underline",
     "widehat",
     "widetilde",
+    // --- perintah baru v1.0.3 ---
+    "displaystyle",
+    "textstyle",
+    "overbrace",
+    "underbrace",
+    "phantom",
+    "hphantom",
+    "overset",
+    "underset",
+    "stackrel",
+    "substack",
+    "not",
+    "middle",
+    "mathsf",
+    "lim",
+    "liminf",
+    "limsup",
+    "max",
+    "min",
+    "sup",
+    "inf",
+    "sin",
+    "cos",
+    "tan",
+    "log",
+    "ln",
+    "exp",
+    "gcd",
+    "det",
+    "big",
+    "Big",
+    "bigg",
+    "Bigg",
+    "bigl",
+    "bigr",
+    "Bigl",
+    "Bigr",
+    "biggl",
+    "biggr",
+    "Biggl",
+    "Biggr",
+    "bigm",
+    "Bigm",
+    "biggm",
+    "Biggm",
+    "langle",
+    "rangle",
+    "lfloor",
+    "rfloor",
+    "lceil",
+    "rceil",
+    "vert",
+    "Vert",
 ];
 
 /// Parse string LaTeX/KaTeX menjadi MathNode::Row.
@@ -287,8 +353,9 @@ pub fn parse_diagnostics(src: &str) -> Result<(MathNode, Vec<String>), LatexErro
     Ok((MathNode::Row(items), warnings))
 }
 
-/// Tokenize + posisi karakter tiap token.
-fn tokenize(src: &str) -> Result<(Vec<Tok>, Vec<usize>), LatexError> {
+/// Tokenize + posisi karakter tiap token (dipakai juga oleh lapisan
+/// KaTeX untuk scan mode/delimiter).
+pub(crate) fn tokenize(src: &str) -> Result<(Vec<Tok>, Vec<usize>), LatexError> {
     let chars: Vec<char> = src.chars().collect();
     let mut out = Vec::new();
     let mut positions = Vec::new();
@@ -420,9 +487,23 @@ impl Parser {
                     };
                     out.push(attach(&base, arg, t == Tok::Sup, &mut self.warnings));
                 }
+                Tok::Command(cmd) if cmd == "displaystyle" || cmd == "textstyle" => {
+                    self.next();
+                    // \displaystyle berlaku untuk SISA grup ini
+                    let inner = self.parse_sequence()?;
+                    out.push(style_node(&cmd, inner));
+                }
                 Tok::Command(cmd) => {
                     self.next();
                     out.push(self.command_node(&cmd)?);
+                }
+                Tok::Char('\'') => {
+                    self.next();
+                    let base = match out.pop() {
+                        Some(b) => b,
+                        None => return Err(self.err("' tanpa node dasar")),
+                    };
+                    out.push(attach_prime(base));
                 }
                 Tok::Char(ch) => {
                     self.next();
@@ -463,9 +544,24 @@ impl Parser {
                     };
                     out.push(attach(&base, arg, t == Tok::Sup, &mut self.warnings));
                 }
+                Tok::Command(cmd) if cmd == "displaystyle" || cmd == "textstyle" => {
+                    self.next();
+                    // \displaystyle berlaku untuk SISA grup ini, lalu
+                    // loop lanjut -> '}' dikonsumsi oleh parse_group
+                    let inner = self.parse_sequence()?;
+                    out.push(style_node(&cmd, inner));
+                }
                 Tok::Command(cmd) => {
                     self.next();
                     out.push(self.command_node(&cmd)?);
+                }
+                Tok::Char('\'') => {
+                    self.next();
+                    let base = match out.pop() {
+                        Some(b) => b,
+                        None => return Err(self.err("' tanpa node dasar")),
+                    };
+                    out.push(attach_prime(base));
                 }
                 Tok::Char(ch) => {
                     self.next();
@@ -517,16 +613,77 @@ impl Parser {
         Ok(name)
     }
 
-    /// Parse environment matriks sampai `\end{name}`.
-    /// Cell dipisah `&`, baris dipisah `\\`.
-    fn parse_matrix(&mut self, name: &str) -> Result<MathNode, LatexError> {
+    /// Parse satu cell environment (berhenti — tanpa mengonsumsi — di
+    /// `&`, `\\`, `\end`, `}` atau akhir input).
+    fn parse_cell(&mut self) -> Result<Vec<MathNode>, LatexError> {
+        let mut cell: Vec<MathNode> = Vec::new();
+        loop {
+            match self.peek().cloned() {
+                None => break,
+                Some(Tok::Close) => break,
+                Some(Tok::Command(ref c)) if c == "end" || c == "\\" || c == "&" => break,
+                Some(Tok::Char('&')) => break,
+                Some(Tok::Command(c)) if c == "displaystyle" || c == "textstyle" => {
+                    self.next();
+                    // \displaystyle berlaku untuk sisa cell ini
+                    let inner = self.parse_cell()?;
+                    cell.push(style_node(&c, inner));
+                    break;
+                }
+                Some(Tok::Command(c)) => {
+                    self.next();
+                    cell.push(self.command_node(&c)?);
+                }
+                Some(Tok::Char('\'')) => {
+                    self.next();
+                    let base = match cell.pop() {
+                        Some(b) => b,
+                        None => return Err(self.err("' tanpa node dasar")),
+                    };
+                    cell.push(attach_prime(base));
+                }
+                Some(Tok::Char(ch)) => {
+                    self.next();
+                    cell.push(MathNode::Symbol {
+                        ch,
+                        class: classify(ch),
+                    });
+                }
+                Some(Tok::Open) => {
+                    self.next();
+                    let inner = self.parse_group()?;
+                    cell.push(MathNode::Row(inner));
+                }
+                Some(Tok::Sup | Tok::Sub) => {
+                    let is_sup = matches!(self.peek(), Some(Tok::Sup));
+                    self.next();
+                    let arg = self.parse_arg()?;
+                    let base = match cell.pop() {
+                        Some(b) => b,
+                        None => return Err(self.err("'^' atau '_' tanpa node dasar")),
+                    };
+                    cell.push(attach(&base, arg, is_sup, &mut self.warnings));
+                }
+            }
+        }
+        Ok(cell)
+    }
+
+    /// Parse environment (matriks ATAU align-family) sampai `\end{name}`.
+    /// Cell dipisah `&`, baris dipisah `\\`. Environment align/aligned/
+    /// equation/gather menghasilkan [`MathNode::Stack`] — `&` diabaikan
+    /// posisinya (cell di-flatten per baris) tapi tidak error.
+    fn parse_env(&mut self, name: &str) -> Result<MathNode, LatexError> {
+        // Some(delim) = matriks, None = align-family (Stack)
         let delim = match name {
-            "matrix" | "array" | "smallmatrix" => MatrixDelim::None,
-            "pmatrix" => MatrixDelim::Paren,
-            "bmatrix" => MatrixDelim::Bracket,
-            "Bmatrix" => MatrixDelim::Brace,
-            "cases" => MatrixDelim::Cases,
-            "vmatrix" | "Vmatrix" | "matrix*" => MatrixDelim::Bar,
+            "matrix" | "array" | "smallmatrix" => Some(MatrixDelim::None),
+            "pmatrix" => Some(MatrixDelim::Paren),
+            "bmatrix" => Some(MatrixDelim::Bracket),
+            "Bmatrix" => Some(MatrixDelim::Brace),
+            "cases" => Some(MatrixDelim::Cases),
+            "vmatrix" | "Vmatrix" | "matrix*" => Some(MatrixDelim::Bar),
+            "align" | "align*" | "aligned" | "equation" | "equation*" | "gather"
+            | "gather*" | "multline" | "multline*" | "split" => None,
             other => {
                 return Err(self.err_cmd(
                     format!("environment \\begin{{{other}}} belum didukung"),
@@ -535,24 +692,12 @@ impl Parser {
             }
         };
         let mut rows: Vec<Vec<MathNode>> = vec![Vec::new()];
-        let mut current_cell: Vec<MathNode> = Vec::new();
-        macro_rules! close_cell {
-            ($rows:expr, $cell:expr) => {{
-                if !$cell.is_empty() {
-                    $rows
-                        .last_mut()
-                        .unwrap()
-                        .push(MathNode::Row(std::mem::take(&mut $cell)));
-                }
-            }};
-        }
         loop {
-            // parse satu "atom" cell berjalan
             match self.peek().cloned() {
-                None => return Err(self.err("environment tidak ditutup \\end")),
-                Some(Tok::Close) => return Err(self.err("environment tidak ditutup \\end")),
+                None | Some(Tok::Close) => {
+                    return Err(self.err("environment tidak ditutup \\end"));
+                }
                 Some(Tok::Command(c)) if c == "end" => {
-                    close_cell!(rows, current_cell);
                     self.next();
                     let close_name = self.parse_env_name()?;
                     if close_name != name {
@@ -565,61 +710,117 @@ impl Parser {
                 }
                 Some(Tok::Command(c)) if c == "\\" => {
                     self.next();
-                    close_cell!(rows, current_cell);
                     rows.push(Vec::new());
                 }
                 Some(Tok::Command(c)) if c == "&" => {
                     self.next();
-                    close_cell!(rows, current_cell);
                 }
                 Some(Tok::Char('&')) => {
                     self.next();
-                    close_cell!(rows, current_cell);
                 }
-                Some(Tok::Command(c)) => {
-                    self.next();
-                    current_cell.push(self.command_node(&c)?);
-                }
-                Some(Tok::Char(ch)) => {
-                    self.next();
-                    current_cell.push(MathNode::Symbol {
-                        ch,
-                        class: classify(ch),
-                    });
-                }
-                Some(Tok::Open) => {
-                    self.next();
-                    let inner = self.parse_group()?;
-                    current_cell.push(MathNode::Row(inner));
-                }
-                Some(Tok::Sup | Tok::Sub) => {
-                    let is_sup = matches!(self.peek(), Some(Tok::Sup));
-                    self.next();
-                    let arg = self.parse_arg()?;
-                    let base = match current_cell.pop() {
-                        Some(b) => b,
-                        None => return Err(self.err("'^' atau '_' tanpa node dasar")),
-                    };
-                    current_cell.push(attach(&base, arg, is_sup, &mut self.warnings));
+                _ => {
+                    let cell = self.parse_cell()?;
+                    if !cell.is_empty() {
+                        rows.last_mut().unwrap().push(MathNode::Row(cell));
+                    }
                 }
             }
         }
-        // buang cell trailing kosong
+        // buang cell/baris trailing kosong
         rows.retain(|r| !r.is_empty());
         if rows.is_empty() {
             return Err(self.err_cmd("environment matriks kosong", "begin"));
         }
-        Ok(MathNode::Matrix { rows, delim })
+        match delim {
+            Some(d) => Ok(MathNode::Matrix { rows, delim: d }),
+            None => Ok(MathNode::Stack {
+                // align-family: cell di-flatten jadi satu Row per baris
+                // (posisi `&` diabaikan)
+                rows: rows
+                    .into_iter()
+                    .map(|cells| {
+                        let mut items = Vec::new();
+                        for c in cells {
+                            match c {
+                                MathNode::Row(inner) => items.extend(inner),
+                                other => items.push(other),
+                            }
+                        }
+                        MathNode::Row(items)
+                    })
+                    .collect(),
+            }),
+        }
+    }
+
+    /// Kumpulkan baris dipisah `\\` sampai '}' — untuk `\substack{..}`.
+    /// `&` diabaikan (tidak error).
+    fn parse_rows_until_close(&mut self) -> Result<Vec<Vec<MathNode>>, LatexError> {
+        let mut rows: Vec<Vec<MathNode>> = vec![Vec::new()];
+        loop {
+            match self.peek().cloned() {
+                None => return Err(self.err("group '{' belum ditutup untuk \\substack")),
+                Some(Tok::Close) => {
+                    self.next();
+                    break;
+                }
+                Some(Tok::Command(c)) if c == "\\" => {
+                    self.next();
+                    rows.push(Vec::new());
+                }
+                Some(Tok::Command(c)) if c == "end" => {
+                    // \end di dalam substack: serahkan ke konteks luar
+                    break;
+                }
+                Some(Tok::Command(c)) if c == "&" => {
+                    self.next();
+                }
+                Some(Tok::Char('&')) => {
+                    self.next();
+                }
+                _ => {
+                    let cell = self.parse_cell()?;
+                    if !cell.is_empty() {
+                        rows.last_mut().unwrap().push(MathNode::Row(cell));
+                    }
+                }
+            }
+        }
+        Ok(rows)
     }
 
     fn command_node(&mut self, cmd: &str) -> Result<MathNode, LatexError> {
         match cmd {
-            "frac" | "dfrac" | "tfrac" | "cfrac" => {
+            "frac" | "cfrac" => {
                 let num = self.parse_arg()?;
                 let den = self.parse_arg()?;
                 Ok(MathNode::Frac {
                     num: Box::new(num),
                     den: Box::new(den),
+                })
+            }
+            "dfrac" => {
+                // display-style frac: ukuran penuh di konteks apa pun
+                let num = self.parse_arg()?;
+                let den = self.parse_arg()?;
+                Ok(MathNode::Style {
+                    body: Box::new(MathNode::Frac {
+                        num: Box::new(num),
+                        den: Box::new(den),
+                    }),
+                    display: true,
+                })
+            }
+            "tfrac" => {
+                // text-style frac: num/den dikecilkan (scriptstyle)
+                let num = self.parse_arg()?;
+                let den = self.parse_arg()?;
+                Ok(MathNode::Style {
+                    body: Box::new(MathNode::Frac {
+                        num: Box::new(num),
+                        den: Box::new(den),
+                    }),
+                    display: false,
                 })
             }
             "binom" | "dbinom" | "tbinom" => {
@@ -673,16 +874,51 @@ impl Parser {
                 }
             }
             "hat" => self.accent_arg('^'),
-            "bar" | "overline" => self.accent_arg('\u{0304}'),
+            "bar" => self.accent_arg('\u{0304}'),
             "dot" => self.accent_arg('\u{0307}'),
             "ddot" => self.accent_arg('\u{0308}'),
             "tilde" | "widetilde" => self.accent_arg('~'),
             "vec" => self.accent_arg('\u{20D7}'),
             "widehat" => self.accent_arg('^'),
-            "underline" => self.accent_arg('_'),
-            "text" | "mathrm" | "mathbf" | "mathit" | "operatorname" => {
+            "overline" => {
+                let base = self.parse_arg()?;
+                Ok(MathNode::OverUnder {
+                    base: Box::new(base),
+                    over: true,
+                })
+            }
+            "underline" => {
+                let base = self.parse_arg()?;
+                Ok(MathNode::OverUnder {
+                    base: Box::new(base),
+                    over: false,
+                })
+            }
+            "text" => {
                 let arg = self.parse_arg()?;
                 Ok(mark_text(arg))
+            }
+            "mathrm" | "operatorname" => {
+                let arg = self.parse_arg()?;
+                Ok(font_node(arg, crate::node::MathVariant::Normal))
+            }
+            "mathbf" => {
+                let arg = self.parse_arg()?;
+                Ok(font_node(arg, crate::node::MathVariant::Bold))
+            }
+            "mathit" => {
+                let arg = self.parse_arg()?;
+                Ok(font_node(arg, crate::node::MathVariant::Italic))
+            }
+            "mathsf" => {
+                let arg = self.parse_arg()?;
+                Ok(font_node(arg, crate::node::MathVariant::Sans))
+            }
+            "texttt" => {
+                // monospace belum punya varian font sendiri — fallback upright
+                // (kontrak bridge::escape_latex tetap valid)
+                let arg = self.parse_arg()?;
+                Ok(font_node(arg, crate::node::MathVariant::Normal))
             }
             "mathbb" => {
                 let arg = self.parse_arg()?;
@@ -690,7 +926,7 @@ impl Parser {
             }
             "begin" => {
                 let name = self.parse_env_name()?;
-                self.parse_matrix(&name)
+                self.parse_env(&name)
             }
             "end" => Err(self.err_cmd("\\end tanpa \\begin", "end")),
             "left" | "right" => {
@@ -704,12 +940,223 @@ impl Parser {
                             class: classify_delim(c),
                         })
                     }
+                    Some(Tok::Open) => {
+                        self.next();
+                        Ok(MathNode::Symbol {
+                            ch: '{',
+                            class: SymbolClass::Open,
+                        })
+                    }
+                    Some(Tok::Close) => {
+                        self.next();
+                        Ok(MathNode::Symbol {
+                            ch: '}',
+                            class: SymbolClass::Close,
+                        })
+                    }
                     Some(Tok::Command(d)) if d == "." => {
                         self.next();
                         Ok(MathNode::Space(0.0))
                     }
                     _ => Ok(MathNode::Space(0.0)),
                 }
+            }
+            "middle" => {
+                // \middle| — delimiter tengah untuk \left..\right cases
+                match self.peek().cloned() {
+                    Some(Tok::Char(c)) => {
+                        self.next();
+                        Ok(MathNode::Symbol {
+                            ch: c,
+                            class: classify_delim(c),
+                        })
+                    }
+                    Some(Tok::Open) => {
+                        self.next();
+                        Ok(MathNode::Symbol {
+                            ch: '{',
+                            class: SymbolClass::Open,
+                        })
+                    }
+                    Some(Tok::Close) => {
+                        self.next();
+                        Ok(MathNode::Symbol {
+                            ch: '}',
+                            class: SymbolClass::Close,
+                        })
+                    }
+                    Some(Tok::Command(d)) if d == "." => {
+                        self.next();
+                        Ok(MathNode::Space(0.0))
+                    }
+                    Some(Tok::Command(d)) => {
+                        self.next();
+                        match symbol_map(&d) {
+                            Some(ch) => Ok(MathNode::Symbol {
+                                ch,
+                                class: classify_delim(ch),
+                            }),
+                            None => Ok(MathNode::Space(0.0)),
+                        }
+                    }
+                    _ => Ok(MathNode::Space(0.0)),
+                }
+            }
+            "big" | "Big" | "bigg" | "Bigg" | "bigl" | "bigr" | "Bigl" | "Bigr" | "biggl"
+            | "biggr" | "Biggl" | "Biggr" | "bigm" | "Bigm" | "biggm" | "Biggm" => {
+                // ukuran delimiter besar: ambil delimiter berikutnya.
+                // Ukuran (big/Big/...) diabaikan — simbol tetap satu glyph.
+                match self.peek().cloned() {
+                    Some(Tok::Char(c)) => {
+                        self.next();
+                        Ok(MathNode::Symbol {
+                            ch: c,
+                            class: classify_delim(c),
+                        })
+                    }
+                    Some(Tok::Open) => {
+                        self.next();
+                        Ok(MathNode::Symbol {
+                            ch: '{',
+                            class: SymbolClass::Open,
+                        })
+                    }
+                    Some(Tok::Close) => {
+                        self.next();
+                        Ok(MathNode::Symbol {
+                            ch: '}',
+                            class: SymbolClass::Close,
+                        })
+                    }
+                    Some(Tok::Command(d)) if d == "." => {
+                        self.next();
+                        Ok(MathNode::Space(0.0))
+                    }
+                    Some(Tok::Command(d)) => {
+                        self.next();
+                        match symbol_map(&d) {
+                            Some(ch) => Ok(MathNode::Symbol {
+                                ch,
+                                class: classify_delim(ch),
+                            }),
+                            None => Ok(MathNode::Space(0.0)),
+                        }
+                    }
+                    _ => Ok(MathNode::Space(0.0)),
+                }
+            }
+            "overbrace" => {
+                let body = self.parse_arg()?;
+                let label = if matches!(self.peek(), Some(Tok::Sup)) {
+                    self.next();
+                    Some(Box::new(self.parse_arg()?))
+                } else {
+                    None
+                };
+                Ok(MathNode::Brace {
+                    body: Box::new(body),
+                    label,
+                    over: true,
+                })
+            }
+            "underbrace" => {
+                let body = self.parse_arg()?;
+                let label = if matches!(self.peek(), Some(Tok::Sub)) {
+                    self.next();
+                    Some(Box::new(self.parse_arg()?))
+                } else {
+                    None
+                };
+                Ok(MathNode::Brace {
+                    body: Box::new(body),
+                    label,
+                    over: false,
+                })
+            }
+            "phantom" => {
+                let body = self.parse_arg()?;
+                Ok(MathNode::Phantom {
+                    body: Box::new(body),
+                    horizontal: false,
+                })
+            }
+            "hphantom" => {
+                let body = self.parse_arg()?;
+                Ok(MathNode::Phantom {
+                    body: Box::new(body),
+                    horizontal: true,
+                })
+            }
+            "overset" | "stackrel" => {
+                let over = self.parse_arg()?;
+                let base = self.parse_arg()?;
+                Ok(MathNode::Style {
+                    body: Box::new(MathNode::Limits {
+                        base: Box::new(base),
+                        sub: None,
+                        sup: Some(Box::new(over)),
+                    }),
+                    display: true,
+                })
+            }
+            "underset" => {
+                let under = self.parse_arg()?;
+                let base = self.parse_arg()?;
+                Ok(MathNode::Style {
+                    body: Box::new(MathNode::Limits {
+                        base: Box::new(base),
+                        sub: Some(Box::new(under)),
+                        sup: None,
+                    }),
+                    display: true,
+                })
+            }
+            "substack" => match self.peek().cloned() {
+                Some(Tok::Open) => {
+                    self.next();
+                    let rows = self.parse_rows_until_close()?;
+                    Ok(MathNode::Stack {
+                        rows: rows.into_iter().map(MathNode::Row).collect(),
+                    })
+                }
+                Some(_) => {
+                    let arg = self.parse_arg()?;
+                    Ok(MathNode::Stack { rows: vec![arg] })
+                }
+                None => Err(self.err("argumen hilang di akhir")),
+            },
+            // --- operator dengan limits (under/over saat display style) ---
+            "lim" | "limsup" | "liminf" | "max" | "min" | "sup" | "inf" => Ok(MathNode::Limits {
+                base: Box::new(word_row(cmd)),
+                sub: None,
+                sup: None,
+            }),
+            // --- operator nama (script selalu di samping) ---
+            "sin" | "cos" | "tan" | "log" | "ln" | "exp" | "gcd" | "det" | "arg" => {
+                Ok(word_row(cmd))
+            }
+            // --- big ops (script jadi limits saat display style) ---
+            "sum" | "prod" | "coprod" | "bigcup" | "bigcap" | "bigoplus" | "bigotimes" => {
+                let ch = symbol_map(cmd).unwrap_or('∑');
+                let base = MathNode::Symbol {
+                    ch,
+                    class: classify(ch),
+                };
+                if matches!(self.peek(), Some(Tok::Sub) | Some(Tok::Sup)) {
+                    Ok(MathNode::Limits {
+                        base: Box::new(base),
+                        sub: None,
+                        sup: None,
+                    })
+                } else {
+                    Ok(base)
+                }
+            }
+            "not" => {
+                let body = self.parse_arg()?;
+                Ok(MathNode::Not {
+                    body: Box::new(body),
+                })
             }
             "quad" => Ok(MathNode::Space(1.0)),
             "qquad" => Ok(MathNode::Space(2.0)),
@@ -776,9 +1223,31 @@ fn classify_delim(c: char) -> SymbolClass {
 
 /// Pasang arg ke base sebagai Sup/Sub/SubSup. Double-superscript /
 /// double-subscript menghasilkan warning (gaya KaTeX) lalu menimpa.
+/// Base [`MathNode::Limits`] (dari `\lim \sum \overset` dsb.) menerima
+/// script sebagai limits (sub di bawah, sup di atas).
 fn attach(base: &MathNode, arg: MathNode, is_sup: bool, warnings: &mut Vec<String>) -> MathNode {
     let arg = Box::new(arg);
     match base {
+        MathNode::Limits { base, sub, sup } => {
+            let mut sub = sub.clone();
+            let mut sup = sup.clone();
+            if is_sup {
+                if sup.is_some() {
+                    warnings.push("Double superscript: superscript baru menimpa yang lama".into());
+                }
+                sup = Some(arg);
+            } else {
+                if sub.is_some() {
+                    warnings.push("Double subscript: subscript baru menimpa yang lama".into());
+                }
+                sub = Some(arg);
+            }
+            MathNode::Limits {
+                base: base.clone(),
+                sub,
+                sup,
+            }
+        }
         MathNode::Sub { base, sub } => {
             if is_sup {
                 MathNode::SubSup {
@@ -830,6 +1299,65 @@ fn mark_text(node: MathNode) -> MathNode {
         MathNode::Row(items) => MathNode::Row(items.into_iter().map(mark_text).collect()),
         other => other,
     }
+}
+
+/// Bungkus argumen dengan varian font (`\mathrm \mathbf \mathit \mathsf`).
+fn font_node(body: MathNode, variant: crate::node::MathVariant) -> MathNode {
+    MathNode::Font {
+        body: Box::new(body),
+        variant,
+    }
+}
+
+/// Node style dari perintah `\displaystyle` / `\textstyle` — berlaku
+/// untuk sisa grup/cell tempat perintah itu muncul.
+fn style_node(cmd: &str, inner: Vec<MathNode>) -> MathNode {
+    MathNode::Style {
+        body: Box::new(MathNode::Row(inner)),
+        display: cmd == "displaystyle",
+    }
+}
+
+/// Pasang prime `'` ke base: `x'` -> Sup('′'), `x''` -> Sup('″'),
+/// `x'''` -> Sup('‴').
+fn attach_prime(base: MathNode) -> MathNode {
+    let mk = |ch: char| MathNode::Symbol {
+        ch,
+        class: SymbolClass::Other,
+    };
+    match base {
+        MathNode::Sup { base, sup } => {
+            let next = match &*sup {
+                MathNode::Symbol { ch: '′', .. } => Some('″'),
+                MathNode::Symbol { ch: '″', .. } => Some('‴'),
+                _ => None,
+            };
+            match next {
+                Some(d) => MathNode::Sup { base, sup: Box::new(mk(d)) },
+                None => MathNode::Sup {
+                    base: Box::new(MathNode::Sup { base, sup }),
+                    sup: Box::new(mk('′')),
+                },
+            }
+        }
+        other => MathNode::Sup {
+            base: Box::new(other),
+            sup: Box::new(mk('′')),
+        },
+    }
+}
+
+/// Nama operator (lim, sin, max, ...) -> Row huruf upright (class Other),
+/// meniru `\operatorname{word}`.
+fn word_row(word: &str) -> MathNode {
+    MathNode::Row(
+        word.chars()
+            .map(|ch| MathNode::Symbol {
+                ch,
+                class: SymbolClass::Other,
+            })
+            .collect(),
+    )
 }
 
 /// `\mathbb{R}` -> huruf double-struck Unicode (subset umum).
@@ -1023,6 +1551,23 @@ fn symbol_map(cmd: &str) -> Option<char> {
         "cdots" => '⋯',
         "vdots" => '⋮',
         "ddots" => '⋱',
+        // --- delimiter berdasar nama (untuk \bigl \middle dll.) ---
+        "langle" => '〈',
+        "rangle" => '〉',
+        "lfloor" => '⌊',
+        "rfloor" => '⌋',
+        "lceil" => '⌈',
+        "rceil" => '⌉',
+        "vert" => '|',
+        "Vert" => '‖',
+        // --- escape literal (dipakai bridge::escape_latex, KaTeX, MathML) ---
+        "%" => '%',
+        "&" => '&',
+        "_" => '_',
+        "#" => '#',
+        "textbackslash" => '\\',
+        "textasciitilde" => '~',
+        "textasciicircum" => '^',
         _ => return None,
     };
     Some(ch)
@@ -1032,6 +1577,95 @@ fn symbol_map(cmd: &str) -> Option<char> {
 mod tests {
     use super::*;
     use crate::node::SymbolClass::*;
+
+    #[test]
+    fn escape_percent_symbol() {
+        // dipakai bridge::escape_latex untuk output `--latex` CLI
+        let n = parse("50\\%").unwrap();
+        let items = match n {
+            MathNode::Row(items) => items,
+            other => panic!("harus Row: {other:?}"),
+        };
+        assert!(items
+            .iter()
+            .any(|i| matches!(i, MathNode::Symbol { ch: '%', .. })));
+    }
+
+    #[test]
+    fn escape_ampersand_underscore_hash() {
+        for (src, ch) in [("a \\& b", '&'), ("x\\_y", '_'), ("\\#1", '#')] {
+            let n = parse(src).unwrap();
+            let found = crate::node::MathNode::Row(vec![]) == MathNode::Row(vec![])
+                && contains_symbol(&n, ch);
+            assert!(found, "\\{ch} tidak ditemukan di sumber: {src}");
+        }
+    }
+
+    #[test]
+    fn escape_braces_and_text_commands() {
+        assert!(contains_symbol(&parse("\\{x\\}").unwrap(), '{'));
+        assert!(contains_symbol(&parse("\\{x\\}").unwrap(), '}'));
+        assert!(contains_symbol(&parse("\\textbackslash").unwrap(), '\\'));
+        assert!(contains_symbol(&parse("a\\textasciitilde{}b").unwrap(), '~'));
+        assert!(contains_symbol(&parse("x\\textasciicircum{}2").unwrap(), '^'));
+    }
+
+    #[test]
+    fn texttt_becomes_font_normal() {
+        let n = parse("\\texttt{map}").unwrap();
+        let has_font = match &n {
+            MathNode::Font {
+                variant: crate::node::MathVariant::Normal,
+                ..
+            } => true,
+            MathNode::Row(items) => items.iter().any(|i| {
+                matches!(
+                    i,
+                    MathNode::Font {
+                        variant: crate::node::MathVariant::Normal,
+                        ..
+                    }
+                )
+            }),
+            _ => false,
+        };
+        assert!(has_font, "Font(Normal) tidak ditemukan: {n:?}");
+    }
+
+    #[test]
+    fn escape_layout_produces_glyphs() {
+        // sanity pipeline: formula dengan escape harus ter-layout (glyph > 0)
+        let font = crate::glyphfont::MathFont::builtin_only();
+        for tex in ["50\\%", "a \\& b", "n\\_1", "\\{1,2\\}"] {
+            let node = parse(tex).unwrap();
+            let layout = crate::layout::layout(&node, &font, crate::DEFAULT_FONT_SIZE);
+            assert!(layout.width > 0.0, "layout kosong untuk {tex}");
+        }
+    }
+
+    /// Cari Symbol dengan karakter `ch` di subtree (helper test).
+    fn contains_symbol(node: &MathNode, ch: char) -> bool {
+        match node {
+            MathNode::Symbol { ch: c, .. } => *c == ch,
+            MathNode::Row(items) => items.iter().any(|i| contains_symbol(i, ch)),
+            MathNode::Frac { num, den } => {
+                contains_symbol(num, ch) || contains_symbol(den, ch)
+            }
+            MathNode::Sqrt { body } | MathNode::Not { body } => contains_symbol(body, ch),
+            MathNode::Style { body, .. }
+            | MathNode::Font { body, .. }
+            | MathNode::Phantom { body, .. }
+            | MathNode::Brace { body, .. }
+            | MathNode::Enclose { body, .. } => contains_symbol(body, ch),
+            MathNode::Over { base, .. }
+            | MathNode::OverUnder { base, .. }
+            | MathNode::Limits { base, .. } => contains_symbol(base, ch),
+            MathNode::Sub { base, sub } | MathNode::Sup { base, sup: sub } => {
+                contains_symbol(base, ch) || contains_symbol(sub, ch)
+            }
+            _ => false,
+        }
+    }
 
     #[test]
     fn simple_row() {
@@ -1297,7 +1931,7 @@ mod tests {
 
     #[test]
     fn accents_variants() {
-        for (src, mark) in [
+        for (src, _mark) in [
             (r"\bar{x}", '\u{0304}'),
             (r"\dot{x}", '\u{0307}'),
             (r"\ddot{x}", '\u{0308}'),
@@ -1443,5 +2077,638 @@ mod tests {
     fn diagnostics_clean_input_no_warnings() {
         let (_, warnings) = parse_diagnostics(r"\frac{a}{b} + \sqrt{c}").unwrap();
         assert!(warnings.is_empty());
+    }
+
+    // ------------------------------------------------------------------
+    // Environment align / equation (v1.0.3)
+    // ------------------------------------------------------------------
+
+    fn stack_of(src: &str) -> Vec<MathNode> {
+        let n = parse(src).unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Stack { rows } => rows.clone(),
+                other => panic!("harus Stack, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn align_env_collects_rows() {
+        let rows = stack_of(r"\begin{align} x &= 1 \\ y &= 2 \end{align}");
+        assert_eq!(rows.len(), 2, "2 baris align");
+        // baris = Row berisi cell yang di-flatten: x, =, 1
+        match &rows[0] {
+            MathNode::Row(cells) => {
+                assert!(matches!(cells[0], MathNode::Symbol { ch: 'x', .. }));
+                assert!(matches!(cells[1], MathNode::Symbol { ch: '=', .. }));
+            }
+            other => panic!("baris harus Row, dapat {other:?}"),
+        }
+    }
+
+    #[test]
+    fn align_amp_ignored_no_error() {
+        // '&' hanya dipakai posisi — diabaikan tapi TIDAK error
+        let rows = stack_of(r"\begin{align*} a &=& b \end{align*}");
+        assert_eq!(rows.len(), 1);
+        match &rows[0] {
+            MathNode::Row(cells) => {
+                let syms: Vec<char> = cells
+                    .iter()
+                    .filter_map(|c| match c {
+                        MathNode::Symbol { ch, .. } => Some(*ch),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(syms, vec!['a', '=', 'b'], "cell di-flatten");
+            }
+            other => panic!("harus Row, dapat {other:?}"),
+        }
+    }
+
+    #[test]
+    fn aligned_and_gather_envs() {
+        let rows = stack_of(r"\begin{aligned} a \\ b \\ c \end{aligned}");
+        assert_eq!(rows.len(), 3);
+        let rows2 = stack_of(r"\begin{gather} x \end{gather}");
+        assert_eq!(rows2.len(), 1);
+    }
+
+    #[test]
+    fn equation_env_single_row() {
+        let rows = stack_of(r"\begin{equation} e = mc^2 \end{equation}");
+        assert_eq!(rows.len(), 1);
+        match &rows[0] {
+            MathNode::Row(cells) => assert!(cells.len() >= 4),
+            other => panic!("harus Row, dapat {other:?}"),
+        }
+    }
+
+    #[test]
+    fn align_env_with_frac_cell() {
+        let rows = stack_of(r"\begin{align} \frac{1}{2} &+ 1 \end{align}");
+        match &rows[0] {
+            MathNode::Row(cells) => assert!(matches!(cells[0], MathNode::Frac { .. })),
+            other => panic!("harus Row, dapat {other:?}"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // dfrac / tfrac / displaystyle (v1.0.3)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn dfrac_wraps_display_style() {
+        let n = parse(r"\dfrac{1}{2}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Style { body, display } => {
+                    assert!(*display, "dfrac = display style");
+                    assert!(matches!(**body, MathNode::Frac { .. }));
+                }
+                other => panic!("harus Style, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn tfrac_wraps_text_style() {
+        let n = parse(r"\tfrac{a}{b}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Style { body, display } => {
+                    assert!(!*display, "tfrac = text style");
+                    assert!(matches!(**body, MathNode::Frac { .. }));
+                }
+                other => panic!("harus Style, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn displaystyle_wraps_rest_of_group() {
+        let n = parse(r"{\displaystyle \sum_{i=0}^{n} x_i}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => match &inner[0] {
+                    MathNode::Style { display, body } => {
+                        assert!(*display);
+                        match &**body {
+                            MathNode::Row(rest) => {
+                                assert!(matches!(rest[0], MathNode::Limits { .. }));
+                            }
+                            other => panic!("body harus Row, dapat {other:?}"),
+                        }
+                    }
+                    other => panic!("harus Style, dapat {other:?}"),
+                },
+                other => panic!("harus Row, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn textstyle_wraps_rest() {
+        let n = parse(r"\textstyle \frac{1}{2}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Style { display, .. } => assert!(!*display),
+                other => panic!("harus Style, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // overbrace / underbrace (v1.0.3)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn overbrace_with_label() {
+        let n = parse(r"\overbrace{a+b}^{n}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Brace { body, label, over } => {
+                    assert!(*over);
+                    assert!(matches!(**body, MathNode::Row(_)));
+                    match label {
+                        Some(l) => assert!(matches!(**l, MathNode::Row(ref r)
+                            if matches!(r[0], MathNode::Symbol { ch: 'n', .. }))),
+                        None => panic!("label harus ada"),
+                    }
+                }
+                other => panic!("harus Brace, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn overbrace_without_label() {
+        let n = parse(r"\overbrace{x+y}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Brace { label, over, .. } => {
+                    assert!(*over);
+                    assert!(label.is_none(), "tanpa ^ label = None");
+                }
+                other => panic!("harus Brace, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn underbrace_with_label() {
+        let n = parse(r"\underbrace{x}_{\text{bawah}}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Brace { over, label, .. } => {
+                    assert!(!*over);
+                    assert!(label.is_some());
+                }
+                other => panic!("harus Brace, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // overline / underline / phantom (v1.0.3)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn overline_underline_nodes() {
+        for (src, over) in [(r"\overline{x+1}", true), (r"\underline{y}", false)] {
+            let n = parse(src).unwrap();
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::OverUnder { base, over: o } => {
+                        assert_eq!(*o, over, "{src}");
+                        assert!(!matches!(**base, MathNode::Row(ref r) if r.is_empty()));
+                    }
+                    other => panic!("{src} -> {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn phantom_hphantom_nodes() {
+        let n = parse(r"a\phantom{bc}d").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert_eq!(items.len(), 3);
+                match &items[1] {
+                    MathNode::Phantom { horizontal, .. } => assert!(!*horizontal),
+                    other => panic!("harus Phantom, dapat {other:?}"),
+                }
+            }
+            _ => panic!("harus Row"),
+        }
+        let n2 = parse(r"a\hphantom{xy}b").unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[1] {
+                MathNode::Phantom { horizontal, .. } => assert!(*horizontal),
+                other => panic!("harus Phantom, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Font variants (v1.0.3)
+    // ------------------------------------------------------------------
+
+    fn font_variant_of(src: &str) -> crate::node::MathVariant {
+        let n = parse(src).unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Font { variant, .. } => *variant,
+                other => panic!("{src} -> {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn font_variant_commands() {
+        use crate::node::MathVariant::*;
+        assert_eq!(font_variant_of(r"\mathrm{ab}"), Normal);
+        assert_eq!(font_variant_of(r"\operatorname{sgn}"), Normal);
+        assert_eq!(font_variant_of(r"\mathbf{v}"), Bold);
+        assert_eq!(font_variant_of(r"\mathit{x}"), Italic);
+        assert_eq!(font_variant_of(r"\mathsf{s}"), Sans);
+    }
+
+    #[test]
+    fn text_still_marks_other_class() {
+        // \text TIDAK berubah perilaku (mark_text)
+        let n = parse(r"\text{halo}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => {
+                    assert!(matches!(inner[0], MathNode::Symbol { class: Other, .. }));
+                }
+                other => panic!("harus Row, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // overset / underset / stackrel / substack (v1.0.3)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn overset_puts_over() {
+        let n = parse(r"\overset{\wedge}{=}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Style { display, body } => {
+                    assert!(*display);
+                    match &**body {
+                        MathNode::Limits { base, sub, sup } => {
+                            assert!(
+                                matches!(**base, MathNode::Row(ref r)
+                                    if matches!(r[0], MathNode::Symbol { ch: '=', .. }))
+                            );
+                            assert!(sub.is_none());
+                            assert!(sup.is_some(), "overset = di atas");
+                        }
+                        other => panic!("harus Limits, dapat {other:?}"),
+                    }
+                }
+                other => panic!("harus Style, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn underset_puts_under() {
+        let n = parse(r"\underset{\text{def}}{=}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Style { body, .. } => match &**body {
+                    MathNode::Limits { sub, sup, .. } => {
+                        assert!(sub.is_some());
+                        assert!(sup.is_none());
+                    }
+                    other => panic!("harus Limits, dapat {other:?}"),
+                },
+                other => panic!("harus Style, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn stackrel_same_as_overset() {
+        let n = parse(r"\stackrel{a}{\to}").unwrap();
+        match n {
+            MathNode::Row(items) => assert!(matches!(&items[0], MathNode::Style { .. })),
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn substack_rows() {
+        let n = parse(r"\substack{i<j \\ k>0}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Stack { rows } => assert_eq!(rows.len(), 2),
+                other => panic!("harus Stack, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn substack_inside_sum_limits() {
+        let n = parse(r"\sum_{\substack{i<j \\ k>0}} x_{ij}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Limits { sub, .. } => match sub {
+                    // argumen grup dibungkus Row, Stack di dalamnya
+                    Some(s) => assert!(
+                        matches!(**s, MathNode::Row(ref r)
+                            if matches!(r[0], MathNode::Stack { .. }))
+                    ),
+                    None => panic!("sub harus ada"),
+                },
+                other => panic!("harus Limits, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // lim / sum dengan limits (v1.0.3)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn lim_becomes_limits_node() {
+        let n = parse(r"\lim_{x \to 0} f(x)").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Limits { base, sub, sup } => {
+                    assert!(sup.is_none());
+                    match sub {
+                        Some(s) => assert!(matches!(**s, MathNode::Row(_))),
+                        None => panic!("sub harus ada"),
+                    }
+                    match &**base {
+                        MathNode::Row(letters) => {
+                            // l-i-m upright (class Other)
+                            assert!(matches!(letters[0], MathNode::Symbol { ch: 'l', .. }));
+                        }
+                        other => panic!("base harus Row huruf, dapat {other:?}"),
+                    }
+                }
+                other => panic!("harus Limits, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn sum_with_limits_node() {
+        let n = parse(r"\sum_{i=0}^{n}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Limits { base, sub, sup } => {
+                    assert!(matches!(**base, MathNode::Symbol { ch: '∑', .. }));
+                    assert!(sub.is_some());
+                    assert!(sup.is_some());
+                }
+                other => panic!("harus Limits, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn sum_without_scripts_stays_symbol() {
+        // \sum tanpa script = simbol biasa (perilaku lama terjaga)
+        let n = parse(r"\sum x_i").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(&items[0], MathNode::Symbol { ch: '∑', .. }));
+                assert!(matches!(&items[1], MathNode::Sub { .. }));
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn prod_and_max_limits() {
+        for src in [r"\prod_{i}^{n}", r"\max_{x}", r"\min_{x}", r"\limsup_{n}"] {
+            let n = parse(src).unwrap();
+            match n {
+                MathNode::Row(items) => assert!(matches!(&items[0], MathNode::Limits { .. }), "{src}"),
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn int_keeps_side_scripts() {
+        // integral TIDAK pakai limits — subscript tetap Sub biasa
+        let n = parse(r"\int_0^1 f(x)\,dx").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(&items[0], MathNode::SubSup { .. }), "int = SubSup");
+                assert!(matches!(&items[1], MathNode::Symbol { ch: 'f', .. }));
+                // \, tetap spasi (index 5: setelah f ( x ) )
+                assert!(matches!(&items[5], MathNode::Space(_)));
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // prime & not (v1.0.3)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn prime_attach() {
+        let n = parse("f'(x)").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Sup { base, sup } => {
+                    assert!(matches!(**base, MathNode::Symbol { ch: 'f', .. }));
+                    match &**sup {
+                        MathNode::Symbol { ch, .. } => assert_eq!(*ch, '′'),
+                        other => panic!("sup harus ′, dapat {other:?}"),
+                    }
+                }
+                other => panic!("harus Sup, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn double_prime() {
+        let n = parse("f''").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Sup { sup, .. } => match &**sup {
+                    MathNode::Symbol { ch, .. } => assert_eq!(*ch, '″'),
+                    other => panic!("harus ″, dapat {other:?}"),
+                },
+                other => panic!("harus Sup, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn prime_command_char() {
+        // \prime tetap dipetakan ke '′'
+        let n = parse(r"x^\prime").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Sup { sup, .. } => assert!(matches!(**sup, MathNode::Symbol { ch: '′', .. })),
+                other => panic!("harus Sup, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn not_slash_overlay_node() {
+        let n = parse(r"a \not= b").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[1] {
+                MathNode::Not { body } => {
+                    assert!(matches!(**body, MathNode::Symbol { ch: '=', .. }));
+                }
+                other => panic!("harus Not, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // \not\in juga
+        let n2 = parse(r"\not\in").unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Not { body } => {
+                    assert!(matches!(**body, MathNode::Symbol { ch: '∈', .. }));
+                }
+                other => panic!("harus Not, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // \middle & ukuran delimiter (v1.0.3)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn middle_delim_in_cases() {
+        let n = parse(r"\begin{cases} x>0 & a \\ \middle| & b \end{cases}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Matrix { rows, .. } => {
+                    // baris kedua cell pertama = Symbol |
+                    match &rows[1][0] {
+                        MathNode::Row(cells) => {
+                            assert!(matches!(cells[0], MathNode::Symbol { ch: '|', .. }));
+                        }
+                        other => panic!("cell harus Row, dapat {other:?}"),
+                    }
+                }
+                other => panic!("harus Matrix, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn middle_delim_standalone() {
+        let n = parse(r"a \middle| b").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[1], MathNode::Symbol { ch: '|', .. }));
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn big_delim_sizes() {
+        for src in [
+            r"\bigl(",
+            r"\bigr)",
+            r"\Bigl[",
+            r"\biggr]",
+            r"\biggl{",
+            r"\biggr}",
+            r"\big(",
+        ] {
+            let n = parse(src).unwrap();
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Symbol { ch, .. } => {
+                        assert!(ch != &'\0', "{src} harus menghasilkan delimiter");
+                    }
+                    other => panic!("{src} -> {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn big_delim_named() {
+        let n = parse(r"\bigl\langle x \bigr\rangle").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Symbol { ch: '〈', .. }));
+                assert!(matches!(items[2], MathNode::Symbol { ch: '〉', .. }));
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Operator nama biasa
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn word_operators_upright() {
+        for src in [r"\sin", r"\cos", r"\tan", r"\exp"] {
+            let n = parse(src).unwrap();
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Row(letters) => {
+                        assert!(matches!(letters[0], MathNode::Symbol { class: Other, .. }));
+                    }
+                    other => panic!("{src} -> {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+        // \log dengan subscript: base tetap Row huruf upright
+        let n = parse(r"\log_2 x").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Sub { base, sub } => {
+                    assert!(matches!(**base, MathNode::Row(ref r)
+                        if matches!(r[0], MathNode::Symbol { ch: 'l', class: Other, .. })));
+                    assert!(matches!(**sub, MathNode::Symbol { ch: '2', .. }));
+                }
+                other => panic!("harus Sub, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
     }
 }

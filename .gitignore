@@ -1,0 +1,15 @@
+# Rust
+/target
+**/target
+
+# Node
+node_modules
+*.node
+
+# Build output & artifacts
+output/
+*.png.tmp
+*.mp4.tmp
+
+# Editor / OS
+.DS_Store

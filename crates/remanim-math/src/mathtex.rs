@@ -187,4 +187,46 @@ mod tests {
             .expect("katex accent gagal");
         assert!(rendered.layout.glyph_count() >= 2, "base + accent mark");
     }
+
+    // ------------------------------------------------------------------
+    // Sintaks baru v1.0.3 lewat mobject MathTex penuh
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn mathtex_align_renders() {
+        let m = MathTex::new(r"\begin{align} x &= 1 \\ y &= 2 \end{align}")
+            .expect("align render gagal");
+        assert!(m.len() >= 6, "align minimal 6 glyph: {}", m.len());
+        // multi-baris: tinggi mobject > satu baris
+        assert!(m.vm.height() > 0.3, "tinggi = {:?}", m.vm.height());
+    }
+
+    #[test]
+    fn mathtex_sum_limits_renders() {
+        let m = MathTex::new(r"\sum_{i=0}^{n} a_i").expect("sum render gagal");
+        assert!(m.len() >= 7, "sum + limits: {}", m.len());
+    }
+
+    #[test]
+    fn mathtex_overbrace_renders() {
+        let m = MathTex::new(r"\overbrace{a+b+c}^{n}").expect("overbrace render gagal");
+        assert!(m.len() >= 5, "a + b + c + n + brace: {}", m.len());
+    }
+
+    #[test]
+    fn mathtex_new_operators_render() {
+        for tex_src in [
+            r"\lim_{x \to 0} \frac{\sin x}{x} = 1",
+            r"f'(x) - f''(x)",
+            r"\dfrac{1}{2} + \sqrt{\tfrac{a}{b}}",
+            r"\overline{AB} \cdot \underline{CD}",
+            r"a \not= b",
+            r"\mathbf{v} = \operatorname{grad} f",
+            r"\begin{equation} \lim_{n \to \infty} \left(1 + \tfrac{1}{n}\right)^n = e \end{equation}",
+        ] {
+            let m = MathTex::new(tex_src)
+                .unwrap_or_else(|e| panic!("render gagal untuk {tex_src}: {e}"));
+            assert!(m.len() > 0, "{tex_src} harus punya submobject");
+        }
+    }
 }

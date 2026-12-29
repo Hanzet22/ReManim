@@ -1,11 +1,15 @@
-/** ReManim portable geometry, 3D camera, animation-timing and math-structure primitives.
+/** ReManim portable geometry, 3D camera, animation-timing, math-structure
+ * and math-language formatting primitives.
  * @module
  * This TypeScript surface is dependency-free and mirrors the stable,
  * portable subset of the Rust core (parity with the npm native addon).
- * Full scene orchestration, raster rendering and video encoding remain
- * Rust-only (workspace + CLI).
+ * Full scene orchestration, raster rendering, video encoding and the GPU
+ * backends remain Rust-only (workspace + CLI). The v1.0.3 math-language
+ * interpreters (Haskell/J/K/Lean/Pascal/Perl) run in Rust native — di
+ * addon npm atau CLI `remanim lang`; JSR menyediakan tipe `LangValue`,
+ * formatting LaTeX (`escapeLatex`, `langValueToLatex`) dan daftar bahasa.
  */
-export const VERSION = "1.0.2";
+export const VERSION = "1.0.3";
 export function version(): string { return VERSION; }
 
 export type Point3 = readonly [number, number, number];
@@ -385,4 +389,115 @@ export function mathmlMatrixInfo(mathml: string): readonly [number, number] | nu
   const cols = Math.max(...body.split("<mtr").slice(1)
     .map((r) => r.split("<mtd").length - 1));
   return [rows, Math.max(cols, 1)];
+}
+
+// ---------------------------------------------------------------------------
+// Math-language bridge (v1.0.3) — formatting subset hasil evaluator bahasa
+// ---------------------------------------------------------------------------
+//
+// Interpreter bahasa matematika (Haskell/J/K/Lean/Pascal/Perl + kompiler
+// bytecode K) berjalan di Rust native — di addon npm (`langEval`, `jEval`,
+// `kEval`, `kvmDisassemble`, ...) atau via CLI `remanim lang|kdis|langdemo`.
+// JSR menyediakan portabel subset-nya: daftar bahasa, tipe `LangValue`, dan
+// formatter LaTeX murni-TS yang mirror `remanim_lang::bridge` — berguna
+// untuk menformat hasil evaluasi yang dikirim Rust ke scene MathTex.
+
+/** Bahasa yang didukung interpreter Rust (nama kanonik). */
+export const LANGUAGES = ["haskell", "j", "k", "lean", "pascal", "perl"] as const;
+export type LangName = typeof LANGUAGES[number];
+
+/** Nilai universal hasil evaluasi bahasa (mirror `remanim_lang::LangValue`). */
+export type LangValue =
+  | { kind: "int"; value: number }
+  | { kind: "real"; value: number }
+  | { kind: "bool"; value: boolean }
+  | { kind: "str"; value: string }
+  | { kind: "list"; value: LangValue[] }
+  | { kind: "matrix"; value: LangValue[][] }
+  | { kind: "unit" }
+  | { kind: "func"; value: string };
+
+/** Escape karakter khusus LaTeX (mirror `bridge::escape_latex`):
+ * `\ % & _ # { } ~ ^`. Backslash di-escape paling penting agar tidak
+ * membentuk perintah baru. */
+export function escapeLatex(s: string): string {
+  let out = "";
+  for (const c of s) {
+    switch (c) {
+      case "\\": out += "\\textbackslash{}"; break;
+      case "~": out += "\\textasciitilde{}"; break;
+      case "^": out += "\\textasciicircum{}"; break;
+      case "%": out += "\\%"; break;
+      case "&": out += "\\&"; break;
+      case "_": out += "\\_"; break;
+      case "#": out += "\\#"; break;
+      case "{": out += "\\{"; break;
+      case "}": out += "\\}"; break;
+      default: out += c;
+    }
+  }
+  return out;
+}
+
+/** Format real tanpa trailing zero (mirror `bridge::format_real`):
+ * `3.0 -> "3"`, `3.5 -> "3.5"`. inf/nan ditangani pemanggil. */
+function formatReal(r: number): string {
+  return String(r);
+}
+
+/** Tampilan `LangValue` gaya Rust `Display` (dipakai list non-numerik):
+ * Real 3.0 -> "3.0", List -> "[1 2 3]", Func -> "<func map>". */
+function langValueDisplay(v: LangValue): string {
+  switch (v.kind) {
+    case "int": return String(v.value);
+    case "real":
+      return Number.isFinite(v.value) && Number.isInteger(v.value)
+        ? v.value.toFixed(1)
+        : String(v.value);
+    case "bool": return v.value ? "true" : "false";
+    case "str": return v.value;
+    case "list": return `[${v.value.map(langValueDisplay).join(" ")}]`;
+    case "matrix":
+      return "[\n" + v.value.map((row) => `  [${row.map(langValueDisplay).join(" ")}]\n`).join("") + "]";
+    case "unit": return "()";
+    case "func": return `<func ${v.value}>`;
+  }
+}
+
+/** Konversi satu `LangValue` menjadi string LaTeX siap untuk MathTex
+ * (mirror `bridge::lang_value_to_latex`):
+ * - Int/Real -> angka (inf/nan -> `\infty` / `\mathrm{NaN}`)
+ * - Bool -> `\text{true}` / `\text{false}`
+ * - Str -> di-escape lalu dibungkus `\text{...}`
+ * - List numerik -> `pmatrix` satu baris; non-numerik -> `\text{a, b}`;
+ *   List kosong -> `\text{[]}`
+ * - Matrix -> `pmatrix` multi-baris dengan `\\` antar baris
+ * - Unit -> `\mathrm{unit}`; Func -> `\texttt{name}` */
+export function langValueToLatex(v: LangValue): string {
+  switch (v.kind) {
+    case "int": return String(v.value);
+    case "real":
+      if (Number.isNaN(v.value)) return "\\mathrm{NaN}";
+      if (!Number.isFinite(v.value)) return v.value > 0 ? "\\infty" : "-\\infty";
+      return formatReal(v.value);
+    case "bool": return `\\text{${v.value ? "true" : "false"}}`;
+    case "str": return `\\text{${escapeLatex(v.value)}}`;
+    case "list": {
+      if (v.value.length === 0) return "\\text{[]}";
+      if (v.value.every((x) => x.kind === "int" || x.kind === "real")) {
+        const cells = v.value.map(langValueToLatex).join(" & ");
+        return `\\begin{pmatrix} ${cells} \\end{pmatrix}`;
+      }
+      const parts = v.value.map(langValueDisplay).join(", ");
+      return `\\text{${escapeLatex(parts)}}`;
+    }
+    case "matrix": {
+      const lines = v.value
+        .map((row) => row.map(langValueToLatex).join(" & "))
+        .join(" \\\\ ");
+      return `\\begin{pmatrix} ${lines} \\end{pmatrix}`;
+    }
+    case "unit": return "\\mathrm{unit}";
+    case "func": return `\\texttt{${escapeLatex(v.value)}}`;
+  }
 }
