@@ -150,8 +150,8 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
 
 ## Catatan Pengembangan
 - Branch utama: `main`
-- Branch pengembangan aktif: `dev/v1.0.3-gpu-lang`
-- Update terakhir: 2026-12-29
+- Branch pengembangan aktif: `dev/v1.0.4-maturity`
+- Update terakhir: 2026-12-30
 
 ## Progress Fase 7 (2026-12-23) — Port 3D + Morphing + Animation lanjutan + Coverage (v1.0.2)
 
@@ -314,3 +314,144 @@ menjadi satu library Rust, dengan distribusi tambahan ke NPM dan JSR.
   lang 285, scene 66, render 50, cli 9, bindings 6, doc-test 1
 - npm smoke test hijau (addon native 1.0.3); JSR test hijau (10 test,
   Node + Deno); `jsr publish --dry-run` sukses (no slow types)
+
+## Progress Fase 9 (2026-12-30) — Pematangan menyeluruh (v1.0.4)
+
+Fase ini dijalankan sebagai **swarm 8 subagent paralel** (2 gelombang × 4),
+masing-masing memegang cakupan file terpisah, ditambah pematangan NPM/JSR di
+sesi utama. Semua angka test diverifikasi `cargo test --workspace` di akhir
+fase.
+
+### Core — parity mobjects & warna (agent 1)
+- Mobjects baru: `dashed_line` (port `DashedLine`, kalkulasi num_dashes ala
+  CE), `dashed_vmobject` (port `DashedVMobject`: posisi dash di ruang arc-length,
+  `dash_offset`, pewarisan style), `dot`/`dot_with_border`, `arc_between_points`
+  (`ArcBetweenPoints`: CCW/CW + major arc, center flip), `curved_arrow` /
+  `curved_double_arrow` (tip menggantikan ujung arc, fallback garis lurus);
+  konstanta `DEFAULT_DASH_LENGTH`, `DEFAULT_DOT_RADIUS`
+- Warna: palet ManimCE penuh (keluarga A–E untuk GRAY/GREY, RED, YELLOW,
+  GREEN, TEAL, BLUE, PURPLE, GOLD, MAROON + singles & alias `LIGHT_*/DARK_/
+  PURE_*`), `color_gradient` (interpolasi RGB multi-stop), `MANIM_COLORS`
+  (peta nama→warna) + `color_by_name`
+- `ValueTracker`: `get_value/set_value`, `increment`, `interpolate`,
+  `lerp_between`; `NumberLine`: `get_tick_marks`, `get_tick_labels`
+- core: 110 → 139 test
+
+### Math — LaTeX/KaTeX (agent 2)
+- Tabel simbol 184 → **337 command** (+161): panah (43, termasuk negated),
+  relasi (54), binary/set ops (18), big ops `\bigvee` dkk + `\iiiint`,
+  huruf/misc (36), fix 6 command yang diiklankan tapi error saat parse
+  (`\AA \copyright \lhd \rhd \nleqslant \ngeqslant`) + `\bmod`/`\pmod`
+- Struktural: `\boxed` (→ Enclose Box), `\mathcal` (letterlike + U+1D49C),
+  `\Bbb`, `\boldsymbol`
+- KaTeX: error kind baru `UnknownEnvironment` (saran Levenshtein atas
+  `KNOWN_ENVIRONMENTS`) & `UnmatchedLeftRight` (`\left`/`\right` tak seimbang);
+  `\left.`/`\right.` dihitung delimiter valid
+- `MathTex::from_lines(&[&str], warna)` — stack multi-baris ter-center
+- math: 191 → 240 test
+
+### Math — MathML & layout (agent 3)
+- `munder` layout nyata: script ter-center di bawah base (skala 0.7) via
+  marker `Font{variant: Math}` transparan; accent-below (combining U+0330–
+  U+033F, U+20EC–U+20EF) turun di bawah base
+- `mathvariant` penuh: tabel Unicode Mathematical Alphanumeric (bold,
+  sans-serif, monospace, double-struck; italic via mekanisme LaTeX)
+- Entity: 225 nama + spasi/negative-space/invisible-operator; scan window
+  12→32 karakter
+- `mstyle`: `displaystyle` dihormati di spacing (0.165em vs 0.22em),
+  `scriptlevel` nyata (0.7^level, clamp 0..=3)
+- `menclose`: notasi `box`/`box-notch`/`rounded`/`longdiv`/`actuarial` + 
+  `updiagonalstrike`→Not; toleransi mtable ragged, bare children, DOCTYPE subset
+- (test math gabungan dengan agent 2: total math 240)
+
+### Lang — Haskell/J/Perl (agent 4)
+- Haskell: list comprehension (multi-generator, guard, `let`, pattern),
+  `where` bindings (fix bug double-bump yang mendiamkan where standalone),
+  16 builtin baru, `error "msg"` → LangError
+- J: monad `#.` `#:` `|:` `;` `,` ravel + `i.` odometer 2-D; dyad `$`
+  reshape (1-D/2-D), `#.`/`#:` base campuran, link `;`; adverb `\` (scan +
+  infix window); jalur Matrix rank-2 (aritmetika elementwise, rotate, take/drop)
+- Perl: ternary `?:`, `substr` (offset/len negatif), `index`, `defined`
+- lang: 285 → 331 test
+
+### Lang — K/KVM/Lean/Pascal (agent 5)
+- K: 6 opcode baru — `Take` (`#` dyad k4 + alias `{.`), `Drop` (`_` + `}.`),
+  `Reshape` (`$` 1-D/2-D), `Decode` (`#.`), `Bits` (`#:`), `Not` (`~`),
+  `Stringify`, `EachLeft`/`EachRight` (`\:` `/:`, node `KExpr::EachLR`);
+  backtick symbols; `= < > <= >=` untuk Str/Bool; tabel paritas eval↔VM
+  50 program (eval K rute ke `kvm::compile_ast` — paritas struktural)
+- Lean: aritmetika `Int` (minus unary, pengurangan penuh), `Nat.decEq/
+  decLe/decLt`, `decide`, `rfl` symbolic, koersi param bertipe
+- Pascal: `case ... of` (label multi/range/string, else, nested), intrinsics
+  `odd succ pred upcase`
+- lang: 331 → 372 test
+
+### GPU OpenGL (agent 6)
+- `GlConfig{msaa_samples, alpha_mode, batched, background}` + `GlAlphaMode`
+  (Straight/Premultiplied), `GlRenderer::with_config/config/set_config`
+- **Fix bug blending alpha**: `glBlendFunc` lama merusak channel alpha —
+  sekarang `glBlendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE,
+  ONE_MINUS_SRC_ALPHA)`, identik dengan backend Vulkan; mode premultiplied
+  mengkalikan RGB×A di vertex & unpremultiply saat readback
+- Batching: `MeshBatch` + `build_mesh_batch` (satu `draw_elements`, hasil
+  pixel-identik vs N draw); `render_meshes_slice` multi-mobject
+- Robustness: `gl_check()` (error menyebut call GL), validasi framebuffer
+  zero-size/overflow sebelum alokasi, clamp MSAA ke `GL_MAX_SAMPLES`,
+  RAII `OffscreenGuard`, host-state dipulihkan, penolakan konteks < 3.3
+- render: 14 test OpenGL baru, headless-safe
+
+### GPU Vulkan (agent 7)
+- `select_physical_device`/`rank_devices` (discrete > integrated > virtual >
+  CPU, queue GRAPHICS wajib, filter `REMANIM_VK_DEVICE`), validation layer
+  opt-in `REMANIM_VK_VALIDATION=1` + debug-utils callback bila tersedia
+- MSAA dua-attachment (color+resolve), `clamp_msaa_samples`, rollback config
+  bila rebuild gagal; `VkBlendMode{StraightAlpha, Premultiplied, Disabled}`
+  (alpha asli tersimpan, bukan dibuang)
+- Frame API split: `begin_frame/draw_meshes/end_frame/abort_frame`;
+  SPIR-V cache global (`OnceLock<Mutex<HashMap>>`, poison-tolerant);
+  `probe_with_error()` + pesan loader hilang yang actionable
+- render: 15 test Vulkan baru, semua headless-safe
+
+### Photo/video/raster (agent 8)
+- Supersampling AA: `downsample_pixmap` (box filter premultiplied) +
+  `RasterRenderer::with_ssaa(size, ssaa)` (clamp 1..=8, stroke width ikut
+  skala); jalur default byte-identik
+- PhotoExporter: `scale`, `jpeg_quality` (1..=100), `background_option()`,
+  `png_bytes_with_config`/`jpeg_bytes_with_config`, **APNG**: `apng_bytes`/
+  `save_apng` (png 0.17 `set_animated`, delay metadata, validasi frame) +
+  `pixmap_to_straight_rgba`
+- Video: `Quality::preset()` (veryfast/medium/slow), `RenderConfig.gop_size`
+  (`-g`), `container_from_path` (ekstensi → Container); WebM VP9 args
+  diverifikasi; GIF two-pass palettegen/paletteuse dipertahankan
+- ffmpeg 7.1.6 tersedia di sandbox — semua test encode jalan nyata (MP4
+  dengan GOP diverifikasi)
+- render: 50 → 71 test default
+
+### Distribusi — pematangan NPM & JSR (sesi utama)
+- bindings/node (napi): +3 fungsi — `latex_to_mathml`, `mathml_to_latex`,
+  `validate_katex` (+2 test Rust: konverter & validasi; test saran
+  Levenshtein memakai `\alphar`→`alpha`); versi crate 1.0.4
+- npm: index.js/index.d.ts + smoke test v1.0.4 (konverter + validateKatex,
+  guarded), keywords, artifact CI `remanim-npm-1.0.4`; **smoke test dijalankan
+  nyata** terhadap addon 1.0.4 yang dibangun di sandbox — hijau
+- JSR (TS murni): konverter **LaTeX↔MathML portabel** (`latexToMathml` —
+  mfrac/msqrt/mroot/msub/msup/msubsup/mover/mtable + `\left(\right`,
+  `mathmlToLatex` — mi/mn/mo/mtext/mfrac/msqrt/mroot/msub/msup/msubsup/
+  munder/mover/mtable/mspace), `LATEX_SYMBOLS` **341 command** (diekstraksi
+  otomatis dari `symbol_map` Rust — sinkron sempurna), `dashedSegments`,
+  `squish`/`runningStart`, **palet Manim penuh** `MANIM_COLORS` (85 warna,
+  ekstraksi otomatis `colors.rs`) + `hexToRgb`/`rgbToHex`/`interpolateColor`/
+  `colorGradient`/`colorByName`; 10 → 15 test, hijau di Node & Deno;
+  `jsr publish --dry-run` + `npm pack --dry-run` sukses
+- Skrip generator mirror TS (gen_color_map.py, append_colors.py,
+  sync_symbols.py) disimpan di luar repo (tooling sesi); jalankan ulang
+  saat tabel warna/simbol Rust berubah agar `LATEX_SYMBOLS`/`MANIM_COLORS`
+  tetap sinkron
+- Versi 1.0.4 di semua manifest (workspace, 6 crate + bindings, npm, JSR)
+
+### Verifikasi end-to-end
+- `cargo test --workspace`: **905+ test hijau** (core 139, math 240, lang
+  372, render 71 default / 86 feature vulkan / 85 feature opengl, scene 66,
+  cli 16, bindings/node 8, doc-test)
+- `cargo check -p remanim-render --features opengl,vulkan` bersih
+- npm smoke test nyata (addon 1.0.4); JSR dual-runtime hijau

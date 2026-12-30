@@ -5,9 +5,11 @@
 //!
 //! ## Desain
 //! - [`Op`] — instruksi stack-based: PushConst/PushFunc, LoadName/StoreName,
-//!   aritmetika & perbandingan scalar-with-extension, monad K, MakeList,
-//!   CallFunc/CallValue (lambda + primitive-as-callable), Each/Over/Scan,
-//!   Jmp/JmpIfFalse (untuk `$[c;t;f]`), Return.
+//!   aritmetika & perbandingan scalar-with-extension, monad K, Take/Drop/
+//!   Reshape/Decode (diad array), Not/Stringify/Bits (monad tambahan),
+//!   MakeList, CallFunc/CallValue (lambda + primitive-as-callable),
+//!   Each/Over/Scan/EachLeft/EachRight, Jmp/JmpIfFalse (untuk `$[c;t;f]`),
+//!   Return.
 //! - [`KBytecode`] — { ops, consts: Vec<LangValue>, names, funcs (lambda
 //!   terkompilasi), params }. Konstanta `Func("lambda:i")` / `Func("prim:v")`
 //!   merepresentasikan callable.
@@ -45,6 +47,14 @@ pub enum Op {
     Le,
     Ge,
     Join,
+    /// `#` / `{.` dyadic — take (siklus bila n > panjang; negatif = dari akhir).
+    Take,
+    /// `_` / `}.` dyadic — drop.
+    Drop,
+    /// `$` dyadic — reshape (1-D -> List, 2-D -> Matrix).
+    Reshape,
+    /// `#.` dyadic — decode basis: `2 #. 1 0 1` = 5.
+    Decode,
     // monadic:
     Neg,
     Sqrt,
@@ -63,6 +73,12 @@ pub enum Op {
     Where,
     /// `!` monadic — enum `0..n-1`.
     Enum,
+    /// `~` monadic — not (0/1).
+    Not,
+    /// `$` monadic — stringisasi nilai.
+    Stringify,
+    /// `#:` monadic — bits antibase-2: `#: 5` = `1 0 1`.
+    Bits,
     /// Pop n nilai -> List.
     MakeList(usize),
     /// Pop callable + argc argumen, panggil (lambda/primitive).
@@ -71,6 +87,10 @@ pub enum Op {
     CallFunc(usize, usize),
     /// Each `'`: pop argc list + callable -> list hasil.
     Each(usize),
+    /// Each-left `\:`: pop y, x, callable; hasil_i = f(x_i, y).
+    EachLeft,
+    /// Each-right `/:`: pop y, x, callable; hasil_j = f(x, y_j).
+    EachRight,
     /// Over `/`: fold kiri tanpa seed (elemen pertama = seed).
     Over,
     /// Over dengan seed.
@@ -258,7 +278,7 @@ impl Compiler {
                     "-" => Op::Neg,
                     "_sqrt" => Op::Sqrt,
                     "_abs" => Op::Abs,
-                    "_floor" => Op::Floor,
+                    "_floor" | "_" => Op::Floor,
                     "_ceil" => Op::Ceil,
                     "_log" => Op::Log,
                     "_exp" => Op::Exp,
@@ -268,6 +288,9 @@ impl Compiler {
                     "," => Op::Enlist,
                     "&" => Op::Where,
                     "!" => Op::Enum,
+                    "~" => Op::Not,
+                    "$" => Op::Stringify,
+                    "#:" => Op::Bits,
                     other => {
                         return Err(kerr(
                             format!("unsupported monadic verb {other}"),
@@ -297,6 +320,10 @@ impl Compiler {
                     "<=" => Op::Le,
                     ">=" => Op::Ge,
                     "," => Op::Join,
+                    "#" | "{." => Op::Take,
+                    "_" | "}." => Op::Drop,
+                    "$" => Op::Reshape,
+                    "#." => Op::Decode,
                     other => {
                         return Err(kerr(
                             format!("unsupported dyadic verb {other}"),
@@ -314,6 +341,12 @@ impl Compiler {
                     self.expr(y)?;
                 }
                 self.push(Op::Each(if y.is_some() { 2 } else { 1 }));
+            }
+            KExpr::EachLR { f, x, y, left } => {
+                self.expr(f)?;
+                self.expr(x)?;
+                self.expr(y)?;
+                self.push(if *left { Op::EachLeft } else { Op::EachRight });
             }
             KExpr::Fold { seed, f, x } => {
                 self.expr(f)?;
@@ -470,7 +503,7 @@ impl Kvm {
                 }
                 Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Mod | Op::Pow | Op::Max
                 | Op::Min | Op::Eq | Op::Match | Op::Lt | Op::Gt | Op::Le | Op::Ge
-                | Op::Join => {
+                | Op::Join | Op::Take | Op::Drop | Op::Reshape | Op::Decode => {
                     let y = stack
                         .pop()
                         .ok_or_else(|| kerr("stack underflow (dyad)", 0, 0))?;
@@ -481,7 +514,7 @@ impl Kvm {
                 }
                 Op::Neg | Op::Sqrt | Op::Abs | Op::Floor | Op::Ceil | Op::Log | Op::Exp
                 | Op::Count | Op::Reverse | Op::First | Op::Enlist | Op::Where
-                | Op::Enum => {
+                | Op::Enum | Op::Not | Op::Stringify | Op::Bits => {
                     let x = stack
                         .pop()
                         .ok_or_else(|| kerr("stack underflow (monad)", 0, 0))?;
@@ -597,6 +630,40 @@ impl Kvm {
                         }
                     };
                     stack.push(LangValue::List(n));
+                }
+                Op::EachLeft | Op::EachRight => {
+                    let y = stack
+                        .pop()
+                        .ok_or_else(|| kerr("stack underflow (each-left/right)", 0, 0))?;
+                    let x = stack
+                        .pop()
+                        .ok_or_else(|| kerr("stack underflow (each-left/right)", 0, 0))?;
+                    let callable = stack.pop().ok_or_else(|| {
+                        kerr("stack underflow (each-left/right)", 0, 0)
+                    })?;
+                    let left = matches!(op, Op::EachLeft);
+                    // each-left: iterasi item x, y tetap; each-right: x tetap, iterasi y.
+                    let (items, fixed) = if left {
+                        (as_list(&x)?, y.clone())
+                    } else {
+                        (as_list(&y)?, x.clone())
+                    };
+                    let mut out = Vec::with_capacity(items.len());
+                    for item in items {
+                        let res = if left {
+                            self.call_callable(
+                                prog, &cur_path, &callable, vec![item, fixed.clone()],
+                                global, steps,
+                            )?
+                        } else {
+                            self.call_callable(
+                                prog, &cur_path, &callable, vec![fixed.clone(), item],
+                                global, steps,
+                            )?
+                        };
+                        out.push(res);
+                    }
+                    stack.push(LangValue::List(out));
                 }
                 Op::Over | Op::OverSeed => {
                     let xs = as_list(&stack.pop().ok_or_else(|| {
@@ -868,6 +935,20 @@ fn prim_apply(spelling: &str, args: Vec<LangValue>) -> Result<LangValue, LangErr
             )),
             _ => Err(kerr("domain error: ! needs an int", 0, 0)),
         },
+        // ---- primitif baru (paritas dengan dyop/monop) ----
+        ("~", 1) => Ok(k_not(&args[0])),
+        ("$", 1) => Ok(k_stringify(&args[0])),
+        ("#:", 1) => k_bits(&args[0]),
+        ("#", 2) | ("{.", 2) => {
+            let n = as_int(&args[0], "#")?;
+            k_take(n, &args[1])
+        }
+        ("_", 2) | ("}.", 2) => {
+            let n = as_int(&args[0], "_")?;
+            k_drop(n, &args[1])
+        }
+        ("$", 2) => k_reshape(&args[0], &args[1]),
+        ("#.", 2) => k_decode(&args[0], &args[1]),
         _ => Err(kerr(
             format!("unsupported primitive {spelling} with {} arg(s)", args.len()),
             0,
@@ -881,6 +962,199 @@ fn mon_map(v: &LangValue, f: impl Fn(LangValue) -> LangValue) -> Result<LangValu
         LangValue::List(l) => LangValue::List(l.iter().map(|e| f(e.clone())).collect()),
         other => f(other.clone()),
     })
+}
+
+/// Sumber item untuk take/drop/reshape: List/Matrix di-flatten, atom = 1-item.
+fn k_src_list(v: &LangValue) -> Vec<LangValue> {
+    match v {
+        LangValue::List(l) => l.clone(),
+        LangValue::Matrix(m) => m.iter().flatten().cloned().collect(),
+        other => vec![other.clone()],
+    }
+}
+
+fn as_int(v: &LangValue, what: &str) -> Result<i64, LangError> {
+    match v {
+        LangValue::Int(i) => Ok(*i),
+        _ => Err(kerr(
+            format!("domain error: {what} butuh integer, dapat {}", v.type_name()),
+            0,
+            0,
+        )),
+    }
+}
+
+/// Take gaya k4 (`n # x` / `n {. x`): positif = n item pertama (siklus bila
+/// n melebihi panjang); negatif = |n| item terakhir (pad 0 di depan bila
+/// kekurangan); atom kanan diperlakukan 1-item.
+fn k_take(n: i64, data: &LangValue) -> Result<LangValue, LangError> {
+    let src = k_src_list(data);
+    let len = src.len() as i64;
+    let out: Vec<LangValue> = if n == 0 {
+        Vec::new()
+    } else if n > 0 {
+        if len == 0 {
+            return Err(kerr("length error: take dari argumen kanan kosong", 0, 0));
+        }
+        (0..n).map(|i| src[(i % len) as usize].clone()).collect()
+    } else {
+        let k = (-n) as usize;
+        if k <= len as usize {
+            src[(len as usize - k)..].to_vec()
+        } else {
+            let mut v: Vec<LangValue> = std::iter::repeat(LangValue::Int(0))
+                .take(k - len as usize)
+                .collect();
+            v.extend(src);
+            v
+        }
+    };
+    Ok(LangValue::List(out))
+}
+
+/// Drop gaya k4 (`n _ x` / `n }. x`): positif = buang n pertama; negatif =
+/// buang |n| terakhir; kelebihan -> kosong.
+fn k_drop(n: i64, data: &LangValue) -> Result<LangValue, LangError> {
+    let src = k_src_list(data);
+    let len = src.len() as i64;
+    let out: Vec<LangValue> = if n >= 0 {
+        if n >= len {
+            Vec::new()
+        } else {
+            src[n as usize..].to_vec()
+        }
+    } else {
+        let k = (-n) as usize;
+        if k >= src.len() {
+            Vec::new()
+        } else {
+            src[..src.len() - k].to_vec()
+        }
+    };
+    Ok(LangValue::List(out))
+}
+
+/// Reshape gaya k3/k4 (`s $ x`): s Int -> List; s berisi 2 Int -> Matrix.
+/// Isi diputar (cycle) dari elemen x yang di-flatten.
+fn k_reshape(shape: &LangValue, data: &LangValue) -> Result<LangValue, LangError> {
+    let dims: Vec<i64> = match shape {
+        LangValue::Int(n) => vec![*n],
+        LangValue::List(l) if !l.is_empty() && l.len() <= 2 => {
+            l.iter().map(|v| as_int(v, "reshape")).collect::<Result<_, _>>()?
+        }
+        _ => {
+            return Err(kerr(
+                "domain error: reshape butuh Int atau list 1-2 Int sebagai bentuk",
+                0,
+                0,
+            ))
+        }
+    };
+    let total: i64 = dims.iter().product();
+    let src = k_src_list(data);
+    if total < 0 {
+        return Err(kerr("domain error: reshape dimensi negatif", 0, 0));
+    }
+    if total > 0 && src.is_empty() {
+        return Err(kerr("length error: reshape dari argumen kanan kosong", 0, 0));
+    }
+    let fill = |i: i64| -> LangValue {
+        if src.is_empty() {
+            LangValue::Int(0)
+        } else {
+            src[(i % src.len() as i64) as usize].clone()
+        }
+    };
+    if dims.len() == 2 {
+        let (a, b) = (dims[0], dims[1]);
+        let mut rows = Vec::with_capacity(a.max(0) as usize);
+        let mut k = 0i64;
+        for _ in 0..a {
+            let mut row = Vec::with_capacity(b.max(0) as usize);
+            for _ in 0..b {
+                row.push(fill(k));
+                k += 1;
+            }
+            rows.push(row);
+        }
+        Ok(LangValue::Matrix(rows))
+    } else {
+        Ok(LangValue::List((0..total).map(fill).collect()))
+    }
+}
+
+/// Decode (`b #. digits`): nilai = sum(d_i * b^(n-1-i)).
+fn k_decode(base: &LangValue, digits: &LangValue) -> Result<LangValue, LangError> {
+    let b = as_int(base, "decode")?;
+    if b < 0 {
+        return Err(kerr("domain error: decode basis negatif", 0, 0));
+    }
+    let ds = k_src_list(digits);
+    let mut acc: i64 = 0;
+    for d in &ds {
+        let d = as_int(d, "decode")?;
+        acc = acc
+            .checked_mul(b)
+            .and_then(|v| v.checked_add(d))
+            .ok_or_else(|| kerr("overflow: decode", 0, 0))?;
+    }
+    Ok(LangValue::Int(acc))
+}
+
+/// Not (`~ x`): truthiness di-negasi, hasil Int 0/1.
+fn k_not(x: &LangValue) -> LangValue {
+    let truthy = |v: &LangValue| -> bool {
+        match v {
+            LangValue::Int(i) => *i != 0,
+            LangValue::Real(r) => *r != 0.0,
+            LangValue::Bool(b) => *b,
+            LangValue::Str(s) => !s.is_empty(),
+            _ => false,
+        }
+    };
+    let one = |v: LangValue| -> LangValue { LangValue::Int(if truthy(&v) { 0 } else { 1 }) };
+    match x {
+        LangValue::List(l) => LangValue::List(l.iter().map(|e| one(e.clone())).collect()),
+        other => one(other.clone()),
+    }
+}
+
+/// Stringify (`$ x`): nilai -> Str; List/Matrix -> per elemen.
+fn k_stringify(x: &LangValue) -> LangValue {
+    let one = |v: &LangValue| -> LangValue {
+        LangValue::Str(match v {
+            LangValue::Str(s) => s.clone(),
+            other => other.to_string(),
+        })
+    };
+    match x {
+        LangValue::List(l) => LangValue::List(l.iter().map(one).collect()),
+        LangValue::Matrix(m) => LangValue::Matrix(
+            m.iter()
+                .map(|row| row.iter().map(one).collect())
+                .collect(),
+        ),
+        other => one(other),
+    }
+}
+
+/// Bits (`#: n`): representasi biner MSB-first tanpa leading zero.
+fn k_bits(x: &LangValue) -> Result<LangValue, LangError> {
+    let n = as_int(x, "#:")?;
+    if n < 0 {
+        return Err(kerr("domain error: #: butuh Nat", 0, 0));
+    }
+    if n == 0 {
+        return Ok(LangValue::List(vec![LangValue::Int(0)]));
+    }
+    let mut bits = Vec::new();
+    let mut v = n;
+    while v > 0 {
+        bits.push(LangValue::Int(v % 2));
+        v /= 2;
+    }
+    bits.reverse();
+    Ok(LangValue::List(bits))
 }
 
 /// Monad VM: eksekusi `Op` monadik atas nilai.
@@ -969,6 +1243,9 @@ fn monop(prog: &KBytecode, path: &[usize], op: Op, x: LangValue) -> Result<LangV
             LangValue::Real(r) => LangValue::Real(r.exp()),
             other => other,
         }),
+        Op::Not => Ok(k_not(&x)),
+        Op::Stringify => Ok(k_stringify(&x)),
+        Op::Bits => k_bits(&x),
         _ => Err(kerr("internal: not a monadic op", 0, 0)),
     }
 }
@@ -997,6 +1274,16 @@ fn dyop(
             Ok(LangValue::List(l))
         }
         Op::Match => Ok(LangValue::Bool(x == y)),
+        Op::Take => {
+            let n = as_int(&x, "#")?;
+            k_take(n, &y)
+        }
+        Op::Drop => {
+            let n = as_int(&x, "_")?;
+            k_drop(n, &y)
+        }
+        Op::Reshape => k_reshape(&x, &y),
+        Op::Decode => k_decode(&x, &y),
         _ => zip_num(op_spelling(&op), &x, &y),
     }
 }
@@ -1023,6 +1310,24 @@ fn op_spelling(op: &Op) -> &'static str {
 /// Scalar extension untuk operasi numerik/perbandingan.
 fn zip_num(spelling: &str, x: &LangValue, y: &LangValue) -> Result<LangValue, LangError> {
     let scalar2 = |a: &LangValue, b: &LangValue| -> Result<LangValue, LangError> {
+        // perbandingan non-numerik: Str (leksikografis) & Bool
+        if matches!(spelling, "=" | "~" | "<" | ">" | "<=" | ">=") {
+            let ordable = match (a, b) {
+                (LangValue::Str(p), LangValue::Str(q)) => Some(p.cmp(q)),
+                (LangValue::Bool(p), LangValue::Bool(q)) => Some(p.cmp(q)),
+                _ => None,
+            };
+            if let Some(ord) = ordable {
+                use std::cmp::Ordering::*;
+                return Ok(match spelling {
+                    "=" | "~" => LangValue::Bool(ord == Equal),
+                    "<" => LangValue::Bool(ord == Less),
+                    ">" => LangValue::Bool(ord == Greater),
+                    "<=" => LangValue::Bool(ord != Greater),
+                    _ => LangValue::Bool(ord != Less),
+                });
+            }
+        }
         let (p, q) = match (a.as_f64(), b.as_f64()) {
             (Some(p), Some(q)) => (p, q),
             _ => {
@@ -1262,6 +1567,124 @@ mod tests {
             let a = crate::klang::eval(src).unwrap();
             let b = run(src);
             assert_eq!(a, b, "mismatch for `{src}`");
+        }
+    }
+
+    // ---- primitif baru: bytecode -> run == eval, op muncul di listing ----
+    #[test]
+    fn new_array_ops_emit_and_run() {
+        // (sumber, nama op yang harus muncul di disassembly)
+        let cases: &[(&str, &str)] = &[
+            ("3 # 1 2 3 4", "Take"),
+            ("-2 # 1 2 3 4", "Take"),
+            ("2 {. 1 2 3", "Take"),
+            ("2 _ 1 2 3 4", "Drop"),
+            ("1 }. 1 2 3", "Drop"),
+            ("2 3 $ 1 2 3 4 5 6", "Reshape"),
+            ("2 #. 1 0 1", "Decode"),
+            ("#: 5", "Bits"),
+            ("~ 0", "Not"),
+            ("$ 42", "Stringify"),
+        ];
+        for (src, opname) in cases {
+            let prog = compile(src).unwrap_or_else(|e| panic!("compile `{src}`: {e}"));
+            let via_eval = crate::klang::eval(src)
+                .unwrap_or_else(|e| panic!("eval `{src}`: {e}"));
+            let via_vm = Kvm::new()
+                .run(&prog)
+                .unwrap_or_else(|e| panic!("run `{src}`: {e}"));
+            assert_eq!(via_eval, via_vm, "parity mismatch for `{src}`");
+            let listing = disassemble(&prog);
+            assert!(
+                listing.contains(opname),
+                "op {opname} tidak ada di listing `{src}`:\n{listing}"
+            );
+        }
+    }
+    #[test]
+    fn each_lr_emit_and_run() {
+        for (src, opname) in [
+            ("1 2 3 +/: 10", "EachRight"),
+            ("10 20 +\\: 1 2 3", "EachLeft"),
+            ("{x, y}\\:[1;2 3]", "EachLeft"),
+            ("{y, x}/:[1;2 3]", "EachRight"),
+        ] {
+            let prog = compile(src).unwrap_or_else(|e| panic!("compile `{src}`: {e}"));
+            assert!(
+                prog.ops.iter().any(|op| match (opname, op) {
+                    ("EachRight", Op::EachRight) | ("EachLeft", Op::EachLeft) => true,
+                    _ => false,
+                }),
+                "op {opname} tidak di-compile untuk `{src}`"
+            );
+            let a = crate::klang::eval(src).unwrap();
+            let b = Kvm::new().run(&prog).unwrap();
+            assert_eq!(a, b, "parity mismatch for `{src}`");
+            assert!(disassemble(&prog).contains(opname));
+        }
+    }
+    #[test]
+    fn vm_matches_eval_parity_table() {
+        // Tabel parity: klang::eval == Kvm::run(compile(src)) untuk beragam
+        // konstruksi (lama + baru).
+        let progs = [
+            "1+2*3",
+            "a: 5\na * 3",
+            "{x+y}[10;20]",
+            "f: {x*x}\nf 3",
+            "$[1; 5; 6]",
+            "$[0; $[1; 2; 3]; 4]",
+            "| 1 2 3",
+            "* 4 5",
+            "# 1 2 3",
+            "! 5",
+            "& 1 0 1",
+            "3 ! 10",
+            "1 2 , 3",
+            ", 5",
+            "1 2 ~ 1 2",
+            "_sqrt 16",
+            "_floor 3.7",
+            "+/ 1 2 3",
+            "0 +/ 1 2 3",
+            "+\\ 1 2 3",
+            "{x*x}' 1 2 3",
+            "1 2 +' 10 20",
+            "3 # 1 2 3 4",
+            "-2 # 1 2 3 4",
+            "5 # 1 2 3",
+            "3 # 5",
+            "2 _ 1 2 3 4",
+            "-1 _ 1 2 3",
+            "2 {. 1 2 3 4",
+            "1 }. 1 2 3",
+            "3 $ 5",
+            "2 2 $ 1 2 3",
+            "2 #. 1 0 1",
+            "#: 5",
+            "~ 0",
+            "~' 1 0 1",
+            "$ 42",
+            "$ 1 2",
+            "`abc",
+            "`a ~ \"a\"",
+            "\"abc\" < \"abd\"",
+            "1 2 < 3 1",
+            "1 2 3 +/: 10",
+            "10 20 +\\: 1 2 3",
+            "{x, y}\\:[1;2 3]",
+            ",\\ 1 2 3",
+            "|/ 1 2 3 4",
+            "&/ 3 1 2",
+            "g: {$[x<2; 1; x * g[x-1]]}\ng 6",
+        ];
+        for src in progs {
+            let a = crate::klang::eval(src).unwrap_or_else(|e| panic!("eval `{src}`: {e}"));
+            let prog = compile(src).unwrap_or_else(|e| panic!("compile `{src}`: {e}"));
+            let b = Kvm::new()
+                .run(&prog)
+                .unwrap_or_else(|e| panic!("run `{src}`: {e}"));
+            assert_eq!(a, b, "parity mismatch for `{src}`");
         }
     }
 }

@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const r = require('../index.js');
-assert.equal(r.version(), '1.0.3');
+assert.equal(r.version(), '1.0.4');
 assert.equal(r.lineLength(0,0,0,3,4,0), 5);
 assert.equal(r.circleCurveCount(1), 8);
 assert.deepEqual(r.cubicBezierPoint(0,0,0, 1,0,0, 1,1,0, 2,1,0, 0.5), [1,0.5,0]);
@@ -69,5 +69,19 @@ if (typeof r.kvmDisassemble === 'function') {
   assert.ok(listing.includes('Return'), 'listing berisi Return');
   assert.ok(r.kvmOpCount('1+2*3') > 3);
   assert.throws(() => r.kvmDisassemble('(+'), /K compile/);
+}
+// v1.0.4 — konverter LaTeX <-> MathML + validasi KaTeX (guarded)
+if (typeof r.latexToMathml === 'function') {
+  const ml = r.latexToMathml('\\frac{1}{2}');
+  assert.ok(ml.startsWith('<math>'), 'output MathML dibungkus <math>');
+  assert.ok(ml.includes('<mfrac>'), 'frac -> mfrac');
+  const back = r.mathmlToLatex(ml);
+  assert.ok(back.includes('\\frac'), 'round-trip balik ke \\frac');
+  assert.throws(() => r.latexToMathml('\\bogus'), /LaTeX/);
+  assert.throws(() => r.mathmlToLatex('<math><mfrac><mn>1</mn></mfrac></math>'), /MathML/);
+}
+if (typeof r.validateKatex === 'function') {
+  assert.doesNotThrow(() => r.validateKatex('x^2 + 1'));
+  assert.throws(() => r.validateKatex('\\bogus'), /KaTeX/);
 }
 console.log('ReManim npm API smoke tests passed');

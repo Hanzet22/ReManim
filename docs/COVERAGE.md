@@ -8,7 +8,7 @@ untuk diisi ke ReManim": yang berstatus **Ported** diimplementasikan penuh
 dengan test, **Partial** berarti subset dengan batasan yang dijelaskan,
 **Excluded** sengaja tidak diporting (lihat [Exclusions](#exclusions)).
 
-> Terakhir diperbarui: rilis **1.0.3** (branch `dev/v1.0.3-gpu-lang`).
+> Terakhir diperbarui: rilis **1.0.4** (branch `dev/v1.0.4-maturity`).
 > Status diperiksa otomatis lewat `cargo test --workspace`; setiap baris
 > "Ported" punya minimal satu unit test yang memetanya.
 
@@ -21,12 +21,12 @@ dengan test, **Partial** berarti subset dengan batasan yang dijelaskan,
 | Kamera | 5 | 0 | 2 |
 | Animation | 12 | 1 | 0 |
 | Morphing / Transform | 6 | 0 | 0 |
-| Math text (LaTeX/KaTeX/MathML) | 12 | 3 | 0 |
+| Math text (LaTeX/KaTeX/MathML) | 13 | 2 | 0 |
 | Font | 5 | 1 | 0 |
 | Rendering & output | 9 | 0 | 2 |
 | Scene & timeline | 6 | 0 | 0 |
 | Distribusi 3 registry (crates.io/NPM/JSR) | 3 | 0 | 0 |
-| GPU offscreen (OpenGL/Vulkan, feature-gated) | 0 | 3 | 1 |
+| GPU offscreen (OpenGL/Vulkan, feature-gated) | 3 | 3 | 1 |
 | Bahasa matematika (`remanim-lang`) | 4 | 2 | 0 |
 
 Status legenda: **Ported** = ada + test hijau · **Partial** = ada, batasan
@@ -129,10 +129,10 @@ kurva) — diregresikan oleh `not_started_animation_does_not_touch_state`.
 | `\sqrt[n]{}` (`Root`) | TeX | TeX | `MathNode::Root` | Ported | index kecil kiri-atas |
 | Accent `\hat \bar \dot \ddot \tilde \vec` | TeX | TeX | `MathNode::Over` | Ported | ASCII + combining glyphs |
 | `\mathbb{R}` dll | TeX | TeX | map double-struck ℝℕℤℚℂℙ𝔼 | Ported | subset umum |
-| Simbol math (150+) | ribuan (TeX) | ribuan | 150+ mapping | Partial | subset paling sering dipakai; ekspansi via tabel simbol |
+| Simbol math (337 command) | ribuan (TeX) | ribuan | 337 mapping | Partial | subset paling sering dipakai; +161 command di 1.0.4 (panah/relasi/big-ops/letterlike) |
 | Parser MathML Presentation | — | — | tokenizer XML tangan | Ported | mi/mn/mo/mfrac/msqrt/msub/msup/msubsup/mspace |
 | MathML `mtable/mtr/mtd` | — | — | → `Matrix` | Ported | |
-| MathML `mroot`, `mover`, `munder`, `mphantom`, `maction`, `mathvariant` | — | — | ✓ (munder = partial) | Partial | munder di-approximate sebagai over; mathvariant hanya `normal` |
+| MathML `mroot`, `mover`, `munder`, `mphantom`, `maction`, `mathvariant` | — | — | ✓ (munder layout nyata di bawah base) | Ported | 1.0.4: munder ter-center di bawah (skala 0.7) + accent-below; mathvariant bold/sans/mono/double-struck (tabel Unicode) + italic |
 | KaTeX error gaya KaTeX (`UnsupportedCommand` + saran + warning) | — | ✓ (JS lib) | `katex::KaTeXError` + saran Levenshtein | Ported | padanan log KaTeX |
 | Jalur KaTeX (sintaks = subset LaTeX) | — | ✓ | `MathSource::Katex` | Ported | |
 | Layout engine ala TeX (spacing kelas, script scale, bar pecahan) | TeX | TeX | `layout::layout` | Ported | |
@@ -157,12 +157,12 @@ kurva) — diregresikan oleh `not_started_animation_does_not_touch_state`.
 
 | Fitur | ManimCE | ManimGL | ReManim | Status | Catatan |
 |---|---|---|---|---|---|
-| Raster PNG offline | Cairo | OpenGL | tiny-skia | Ported | 854×480 & 1920×1080 |
+| Raster PNG offline | Cairo | OpenGL | tiny-skia | Ported | 1.0.4: supersampling AA (`ssaa` 1..=8, box-filter premultiplied, default byte-identik) |
+| Photo: PNG transparan + JPEG (quality/scale) | ✓ | ✓ | `PhotoExporter` + config | Ported | 1.0.4: `jpeg_quality` 1..=100, `scale`, `background_option()`, **APNG** (`apng_bytes`/`save_apng`, validasi frame) |
 | Fill + stroke (urutan Manim, subpath break benar) | ✓ | ✓ | ✓ | Ported | |
 | Render frame 3D (proyeksi + painter sort) | ✓ | ✓ | `render_pixmap_3d` | Ported | |
 | Video MP4 H.264 via ffmpeg subprocess | ✓ | ✓ | `VideoWriter` | Ported | yuv420p + faststart, verifikasi ffprobe |
-| `PhotoExporter` (PNG transparan + JPEG) | ✓ | ✓ | `PhotoExporter` + `jpeg-encoder` | Ported | tanpa ffmpeg; alpha channel utk komposit |
-| `RenderConfig` — quality & container | ✓ (`-q`) | ✓ | `Quality{Low/Medium/High/Ultra}` → CRF, `Container{Mp4/WebM/Gif/PngSeq}` | Ported | `VideoWriter::with_config`, `encode_with_callback` (progres), `encode_png_sequence`, `probe_ffmpeg` |
+| `RenderConfig` — quality & container | ✓ (`-q`) | ✓ | `Quality{Low/Medium/High/Ultra}` → CRF + preset, `Container{Mp4/WebM/Gif/PngSeq}`, `gop_size` | Ported | 1.0.4: `Quality::preset()` (veryfast/medium/slow), `-g` GOP, `container_from_path`; two-pass GIF palettegen/paletteuse |
 | Pipeline frame→PNG bytes (untuk writer) | ✓ | ✓ | `render_png_bytes(_3d)` | Ported | |
 | Demo orbit kamera (video) | — | ✓ | `remanim orbit` | Ported | 60 frame 2.0s |
 | GPU real-time (wgpu) / interactive | — | ✓ | headless offscreen saja (OpenGL/Vulkan, lihat §11) | Partial | jendela interaktif tetap Excluded |
@@ -184,20 +184,20 @@ kurva) — diregresikan oleh `not_started_animation_does_not_touch_state`.
 | Package | Registry | v1.0.3 API | Status |
 |---|---|---|---|
 | `remanim-core/-math/-render/-scene/-lang/-cli` | crates.io (workspace) | penuh (Rust) | Ported |
-| `@hg-base-org/remanim` (napi-rs native) | npm | subset portable: bezier, rate fns, `thereAndBackWithPause`, `laggedStartTimes`, `cameraProject/Depth`, konstanta 3D, `latexGlyphCount/mathmlGlyphCount/latexMatrixInfo`, `alignCurveCount`, **evaluator bahasa** (`langEval`, `jEval`, `kEval`, …, `kvmDisassemble`, `kvmOpCount`) | Ported |
-| `@hanzet22/remanim` (pure TS) | JSR | subset portable identik + `spherePoint/torusPoint`, `mathmlMatrixInfo`, **subset bahasa** (`LANGUAGES`, `LangValue`, `escapeLatex`, `langValueToLatex` — formatting; interpreter tetap native) | Ported |
+| `@hg-base-org/remanim` (napi-rs native) | npm | subset portable: bezier, rate fns, `thereAndBackWithPause`, `laggedStartTimes`, `cameraProject/Depth`, konstanta 3D, `latexGlyphCount/mathmlGlyphCount/latexMatrixInfo`, `alignCurveCount`, **evaluator bahasa** (`langEval`, `jEval`, `kEval`, …, `kvmDisassemble`, `kvmOpCount`), **konverter** (`latexToMathml`, `mathmlToLatex`, `validateKatex`) | Ported |
+| `@hanzet22/remanim` (pure TS) | JSR | subset portable identik + `spherePoint/torusPoint`, `mathmlMatrixInfo`, **subset bahasa** (`LANGUAGES`, `LangValue`, `escapeLatex`, `langValueToLatex` — formatting; interpreter tetap native), **konverter TS murni** (`latexToMathml`, `mathmlToLatex`, `LATEX_SYMBOLS` 341 command), **palet Manim** (`MANIM_COLORS`, `interpolateColor`, `colorGradient`), `dashedSegments`, `squish`/`runningStart` | Ported |
 
-Skema penomoran: 1.0.0–1.0.2 sudah immutable di npm; sehingga rilis ini
-memakai **1.0.3** di ketiga registry secara serentak.
+Skema penomoran: 1.0.0–1.0.3 sudah immutable di npm; sehingga rilis ini
+memakai **1.0.4** di ketiga registry secara serentak.
 
 ## 11. GPU offscreen (`remanim-render::gpu`) — v1.0.3
 
 | Fitur | ManimCE | ManimGL | ReManim | Status | Catatan |
 |---|---|---|---|---|---|
-| Backend OpenGL headless offscreen | — | ✓ (GL real-time) | `GlRenderer` (`glow`, feature `opengl`) | Partial | offscreen FBO saja; jendela interaktif tetap Excluded |
-| Backend Vulkan headless offscreen | — | — | `VkRenderer` (`ash`, feature `vulkan`; SPIR-V via `naga`) | Partial | idem — offscreen, bukan swapchain/window |
-| Probe kemampuan runtime | — | ✓ (driver) | `probe_vulkan()` / `probe_opengl()` / `probe_all()` | Partial | info driver + limit; fallback di level aplikasi |
-| Konversi mobject → mesh GPU | — | ✓ | `mesh_from_vmobject(_target/_camera)` (triangulasi ear-clip + fan) | Ported | stroke polyline + fill triangulated |
+| Backend OpenGL headless offscreen | — | ✓ (GL real-time) | `GlRenderer` (`glow`, feature `opengl`) | Partial | offscreen FBO saja; 1.0.4: `GlConfig` (MSAA clamp, alpha mode, batching), `glBlendFuncSeparate` (fix alpha), `MeshBatch` single-draw, `render_meshes_slice` |
+| Backend Vulkan headless offscreen | — | — | `VkRenderer` (`ash`, feature `vulkan`; SPIR-V via `naga`) | Partial | idem; 1.0.4: device ranking prefer-discrete, validation opt-in (`REMANIM_VK_VALIDATION`), MSAA dua-attachment, `VkBlendMode`, frame API split, SPIR-V cache |
+| Probe kemampuan runtime | — | ✓ (driver) | `probe_vulkan()` / `probe_opengl()` / `probe_all()` / `probe_with_error()` | Partial | info driver + limit + pesan error actionable; fallback di level aplikasi |
+| Konversi mobject → mesh GPU | — | ✓ | `mesh_from_vmobject(_target/_camera)` (triangulasi ear-clip + fan) | Ported | stroke polyline + fill triangulated; batch → `MeshBatch` |
 | `SoftwareGpuFallback` | — | — | raster CPU fallback | Ported | jalur tanpa GPU tetap utama (default) |
 | `GpuFrame` → PNG bytes | — | ✓ | `GpuFrame::to_png_bytes` | Ported | baca FBO → tiny-skia PNG |
 | Jendela interaktif real-time (winit + wgpu, drag orbit) | — | ✓ | — | Excluded | lihat Exclusions |
@@ -212,13 +212,13 @@ Lean) sebagai evaluator ekspresi — subset, bukan compiler penuh:
 
 | Fitur | Bahasa hulu | ReManim | Status | Catatan |
 |---|---|---|---|---|
-| Interpreter Haskell subset | GHC (penuh) | `haskell::eval` — ekspresi/fungsi murni | Ported | subset ekspresi; bukan GHC |
-| Evaluator J (notasi array tacit) | jqt/j90x | `jlang::eval` | Ported | array 1-D/boxed, adverbs `' / \` |
-| K: parser + evaluator | k4/kdb+ | `klang::eval` | Ported | |
-| **K: kompiler bytecode + VM** | — | `kvm::{compile, KBytecode, Kvm::run, disassemble}` (stack VM, step limit, lambda/each/over/scan/cond) | Ported | `remanim kdis` untuk listing |
-| Lean subset (aritmetika Nat) | Lean 4 | `lean::eval` (`#eval`, theorem check kernel-lite) | Ported | checker sederhana |
-| Interpreter Pascal subset | FPC/Turbo | `pascal::eval` (program klasik, writeln) | Ported | |
-| Perl subset | perl 5 | `perl::eval` (skrip matematika) | Ported | |
+| Interpreter Haskell subset | GHC (penuh) | `haskell::eval` — ekspresi/fungsi murni | Ported | 1.0.4: list comprehension (generator/guard/let/pattern), `where` bindings fix, 16 builtin baru |
+| Evaluator J (notasi array tacit) | jqt/j90x | `jlang::eval` | Ported | 1.0.4: rank-2 Matrix (aritmetika/rotate/take/drop), `$. #. #: |: ;`, adverb `\\` scan+infix |
+| K: parser + evaluator | k4/kdb+ | `klang::eval` | Ported | 1.0.4: rute via `kvm::compile_ast` — paritas eval↔VM struktural (tabel 50 program) |
+| **K: kompiler bytecode + VM** | — | `kvm::{compile, KBytecode, Kvm::run, disassemble}` (stack VM, step limit, lambda/each/over/scan/cond) | Ported | 1.0.4: +6 opcode (Take/Drop/Reshape/Decode/Bits/Not) + EachLeft/EachRight + backtick symbols |
+| Lean subset (aritmetika Nat) | Lean 4 | `lean::eval` (`#eval`, theorem check kernel-lite) | Ported | 1.0.4: +aritmetika Int, `decEq/decLe/decLt`, `decide`, `rfl` symbolic |
+| Interpreter Pascal subset | FPC/Turbo | `pascal::eval` (program klasik, writeln) | Ported | 1.0.4: `case..of` (label/range/else/nested) + `odd/succ/pred/upcase` |
+| Perl subset | perl 5 | `perl::eval` (skrip matematika) | Ported | 1.0.4: ternary `?:`, `substr`/`index`/`defined` |
 | Kontrak umum `LangEval` + `LangValue`/`LangError` | — | trait + enum universal (Int/Real/Bool/Str/List/Matrix/Unit/Func) | Ported | `evaluator(name)`, `LANGUAGES` |
 | Bridge nilai → LaTeX/teks | — | `lang_value_to_latex`, `lang_summary`, `lang_eval_to_latex`, `escape_latex` | Ported | pmatrix untuk List/Matrix, escape LaTeX |
 | CLI `lang` / `kdis` / `langdemo` | — | ✓ | Ported | `lang <lang> <src>\|--file [—latex]` |
@@ -255,8 +255,8 @@ pure-Rust). Baris ini menjaga batas coverage tetap jujur:
 
 Coverage fitur ini dijaga oleh test yang memetakan tiap baris "Ported":
 
-- `cargo test --workspace` — 718 unit test (core 110, math 191, lang 285,
-  scene 66, render 50, cli 9 termasuk `lang_cli` + morph e2e, bindings 6,
+- `cargo test --workspace` — **906 unit test** (core 139, math 240, lang 372,
+  scene 66, render 71, cli 9 termasuk `lang_cli` + morph e2e, bindings 8,
   doc-test 1).
 - Smoke test package: `npm test` (packages/remanim-npm, native addon) dan
   `deno test` / `node --experimental-strip-types tests/mod_test.ts`

@@ -16,7 +16,7 @@
 //! |         | `#`    | tally (error utk skalar) | copy (`x # y`)              |
 //! |         | `$`    | shape (List Int)         | —                           |
 //! |         | `,`    | —                        | append                      |
-//! |         | `i.`   | ints `0..n-1`            | index-of                    |
+//! |         | `i.`   | ints `0..n-1` (`i. 2 3` tabel) | index-of             |
 //! |         | `{.`   | head                     | take (pad 0)                |
 //! |         | `}.`   | behead                   | drop                        |
 //! |         | `<.`   | floor                    | min                         |
@@ -27,10 +27,25 @@
 //! |         | `%:`   | sqrt                     | —                           |
 //! |         | `<:`   | decrement                | less-or-equal               |
 //! |         | `>:`   | increment                | greater-or-equal            |
+//! |         | `#.`   | base-2 decode            | base-`x` decode (big-endian)|
+//! |         | `#:`   | antibase biner           | antibase base-`x`           |
+//! |         | `\|:`  | transpose rank-2         | —                           |
+//! |         | `;`    | raze (buka 1 nesting)    | —                           |
 //! | banding | `= ~= < <= > >=` | —             | → `Bool` (0/1 di J asli)    |
-//! | adverb  | `/` insert (fold kanan), `~` reflexive (`v~ y = y v y`, diad `x v~ y = y v x`) |
+//! | adverb  | `/` insert (fold kanan), `\` prefix scan (`+/\`) & infix `n v\ y`, `~` reflexive (`v~ y = y v y`, diad `x v~ y = y v x`) |
 //! | konj    | `@` atop (monad `f(g y)`, diad `f(x g y)`), `&` bond (`n&f` / `f&n`), `u&v` compose |
-//! | train   | hook `(f g)` = `y f (g y)` / `x f (g y)`; fork `(f g h)` = `(f y) g (h y)` / `(x f y) g (x h y)`; train ≥4 dilipat gaya J |
+//! | train   | hook `(f g)` = `y f (g y)` / `x f (g y)`; fork `(f g h)` = `(f y) g (h y)` / `(x f y) g (x h y)`; train ≥4 dilipat gaya J
+//!
+//! ## Array rank-2
+//! Dyadic `$` reshape dengan shape 2 dimensi (`2 3 $ i. 6`) dan `i. 2 3`
+//! menghasilkan `LangValue::Matrix`. Verb umum diperluas per baris/sel:
+//! `+ - * %` dsb. elementwise, `$` -> `[baris,kolom]`, `#` -> jumlah baris,
+//! `|.` reverse/rotate baris, `{.` `}.` take/drop baris, `|:` transpose,
+//! `;`/`,` ravel meratakan ke list 1-D.
+//!
+//! Deviasi kecil tambahan: rank > 2 tidak didukung (domain error); `n v\ y`
+//! hanya dengan noun kiri; `x |:` (permutasi sumbu) tidak ada; `#:` dengan
+//! base campuran tidak didukung; `$` matrix kosong kehilangan dim kolom. |
 //!
 //! ## Semantik evaluasi
 //! - Tanpa precedence: semua verb *right-binding* — `3 * 4 + 5` = `3 * (4+5)` = 27.
@@ -80,6 +95,14 @@ pub enum JV {
     IndexOf,
     Inc,
     Dec,
+    /// `#.` base decode (monad = base 2, diad = base `x`).
+    BaseDecode,
+    /// `#:` antibase (representasi digit base 2 / base `x`).
+    AntiBase,
+    /// `|:` transpose (array rank-2 / list-of-lists).
+    Transpose,
+    /// `;` raze (buka satu tingkat nesting list).
+    Raze,
 }
 
 impl JV {
@@ -120,6 +143,10 @@ impl JV {
             JV::IndexOf => "i.",
             JV::Inc => ">:",
             JV::Dec => "<:",
+            JV::BaseDecode => "#.",
+            JV::AntiBase => "#:",
+            JV::Transpose => "|:",
+            JV::Raze => ";",
         }
     }
 }
@@ -130,6 +157,9 @@ pub enum JVerb {
     Prim(JV),
     /// `v/` insert (fold kanan atas list).
     Insert(Box<JVerb>),
+    /// `v\` prefix (monad: scan; diad dengan noun kiri `n v\ y`: infix
+    /// ber-geser, tiap window di-insert-fold).
+    Prefix(Box<JVerb>),
     /// `v~` reflexive.
     Reflex(Box<JVerb>),
     /// `f @ g` atop.
@@ -154,6 +184,7 @@ impl JVerb {
         match self {
             JVerb::Prim(v) => v.spelling().to_string(),
             JVerb::Insert(f) => format!("{}/", f.describe()),
+            JVerb::Prefix(f) => format!("{}\\", f.describe()),
             JVerb::Reflex(f) => format!("{}~", f.describe()),
             JVerb::Atop(f, g) => format!("{} @ {}", f.describe(), g.describe()),
             JVerb::Compose(f, g) => format!("{} & {}", f.describe(), g.describe()),
@@ -175,6 +206,8 @@ enum Tok {
     Assign,
     Verb(JV),
     Slash,
+    /// `\` adverb prefix/oblique (monad: scan; diad dengan noun kiri: infix).
+    Backslash,
     Tilde,
     At,
     Amp,
@@ -280,6 +313,9 @@ fn lex_line(src: &str, line: usize) -> Result<Vec<Tokw>, LangError> {
                 "*:" => Some(JV::Square),
                 "%:" => Some(JV::Sqrt),
                 "|." => Some(JV::Reverse),
+                "|:" => Some(JV::Transpose),
+                "#." => Some(JV::BaseDecode),
+                "#:" => Some(JV::AntiBase),
                 "<." => Some(JV::Floor),
                 ">." => Some(JV::Ceil),
                 "{." => Some(JV::Take),
@@ -323,11 +359,13 @@ fn lex_line(src: &str, line: usize) -> Result<Vec<Tokw>, LangError> {
             '#' => Tok::Verb(JV::Tally),
             '$' => Tok::Verb(JV::Shape),
             ',' => Tok::Verb(JV::Append),
+            ';' => Tok::Verb(JV::Raze),
             '<' => Tok::Verb(JV::Lt),
             '>' => Tok::Verb(JV::Gt),
             '=' => Tok::Verb(JV::Eq),
             '~' => Tok::Tilde,
             '/' => Tok::Slash,
+            '\\' => Tok::Backslash,
             '@' => Tok::At,
             '&' => Tok::Amp,
             '(' => Tok::LP,
@@ -439,6 +477,10 @@ fn eval_tokens(toks: &[Tokw], env: &HashMap<String, EnvV>) -> Result<Item, LangE
             Tok::Slash => match pend.pop() {
                 Some(Item::V(v)) => pend.push(Item::V(JVerb::Insert(Box::new(v)))),
                 _ => return Err(jerr("syntax error: / needs a verb", pos, line)),
+            },
+            Tok::Backslash => match pend.pop() {
+                Some(Item::V(v)) => pend.push(Item::V(JVerb::Prefix(Box::new(v)))),
+                _ => return Err(jerr("syntax error: \\ needs a verb", pos, line)),
             },
             Tok::Tilde => match pend.pop() {
                 Some(Item::V(v)) => pend.push(Item::V(JVerb::Reflex(Box::new(v)))),
@@ -674,6 +716,7 @@ fn apply_monad(
     match v {
         JVerb::Prim(jv) => mon1(*jv, y, pos, line),
         JVerb::Insert(f) => insert_fold(f, y, env, pos, line),
+        JVerb::Prefix(f) => prefix_scan(f, y, env, pos, line),
         JVerb::Reflex(f) => apply_dyad(&y, f, &y, env, pos, line),
         JVerb::Atop(f, g) | JVerb::Compose(f, g) => {
             let gy = apply_monad(g, y, env, pos, line)?;
@@ -709,6 +752,7 @@ fn apply_dyad(
     match v {
         JVerb::Prim(jv) => dy2(*jv, x, y, pos, line),
         JVerb::Insert(f) => insert_seed(f, x.clone(), y.clone(), env, pos, line),
+        JVerb::Prefix(f) => prefix_infix(f, x, y, env, pos, line),
         JVerb::Reflex(f) => apply_dyad(y, f, x, env, pos, line), // commute
         JVerb::Atop(f, g) => {
             let gy = apply_dyad(x, g, y, env, pos, line)?;
@@ -787,16 +831,70 @@ fn insert_seed(
     apply_dyad(&x, f, &acc, env, pos, line)
 }
 
+/// `v\ y` monadik: prefix scan (tiap prefiks di-insert-fold), gaya `+/\`.
+/// Skalar -> skalar (J: prefix dari rank-0 adalah dirinya sendiri).
+fn prefix_scan(
+    f: &JVerb,
+    y: LangValue,
+    env: &HashMap<String, EnvV>,
+    pos: usize,
+    line: usize,
+) -> Result<LangValue, LangError> {
+    let items = match y {
+        LangValue::List(l) => l,
+        other => return Ok(other),
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for k in 1..=items.len() {
+        out.push(insert_fold(f, LangValue::List(items[..k].to_vec()), env, pos, line)?);
+    }
+    Ok(LangValue::List(out))
+}
+
+/// `n v\ y` diadik (noun kiri): infix ber-geser sepanjang `n`; tiap window
+/// di-insert-fold (contoh J: `2 +\ 1 2 3` = 3 5).
+fn prefix_infix(
+    f: &JVerb,
+    x: &LangValue,
+    y: &LangValue,
+    env: &HashMap<String, EnvV>,
+    pos: usize,
+    line: usize,
+) -> Result<LangValue, LangError> {
+    let n = as_int(x, pos, line, "infix \\")?;
+    if n <= 0 {
+        return Err(jerr("domain error: infix length must be positive", pos, line));
+    }
+    let n = n as usize;
+    let items = as_items(y);
+    if items.len() < n {
+        return Ok(LangValue::List(Vec::new()));
+    }
+    let mut out = Vec::with_capacity(items.len() - n + 1);
+    for k in 0..=(items.len() - n) {
+        out.push(insert_fold(f, LangValue::List(items[k..k + n].to_vec()), env, pos, line)?);
+    }
+    Ok(LangValue::List(out))
+}
+
 // ------------------------------------------------------------- primitives
 
 fn mon1(jv: JV, y: LangValue, pos: usize, line: usize) -> Result<LangValue, LangError> {
     match jv {
         JV::Tally => match y {
             LangValue::List(l) => Ok(LangValue::Int(l.len() as i64)),
+            LangValue::Matrix(m) => Ok(LangValue::Int(m.len() as i64)),
             _ => Err(jerr("domain error: tally needs a list", pos, line)),
         },
         JV::Shape => match y {
             LangValue::List(l) => Ok(LangValue::List(vec![LangValue::Int(l.len() as i64)])),
+            LangValue::Matrix(m) => {
+                let cols = m.first().map(|r| r.len()).unwrap_or(0);
+                Ok(LangValue::List(vec![
+                    LangValue::Int(m.len() as i64),
+                    LangValue::Int(cols as i64),
+                ]))
+            }
             _ => Ok(LangValue::List(vec![])),
         },
         JV::Reverse => match y {
@@ -804,24 +902,94 @@ fn mon1(jv: JV, y: LangValue, pos: usize, line: usize) -> Result<LangValue, Lang
                 l.reverse();
                 Ok(LangValue::List(l))
             }
+            LangValue::Matrix(mut m) => {
+                m.reverse();
+                Ok(LangValue::Matrix(m))
+            }
             other => Ok(other),
         },
         JV::Ints => match y {
             LangValue::Int(n) => Ok(LangValue::List(
                 (0..n.max(0)).map(LangValue::Int).collect(),
             )),
-            _ => Err(jerr("domain error: i. needs an int", pos, line)),
+            LangValue::List(sh) => ints_table(&sh, pos, line),
+            _ => Err(jerr("domain error: i. needs an int or shape list", pos, line)),
         },
         JV::Take => match y {
             LangValue::List(l) => l
                 .first()
                 .cloned()
                 .ok_or_else(|| jerr("index error: head of empty list", pos, line)),
+            LangValue::Matrix(m) => match m.first() {
+                Some(row) => Ok(LangValue::List(row.clone())),
+                None => Err(jerr("index error: head of empty list", pos, line)),
+            },
             other => Ok(other),
         },
         JV::Drop => match y {
             LangValue::List(l) => Ok(LangValue::List(if l.is_empty() { l } else { l[1..].to_vec() })),
+            LangValue::Matrix(m) => Ok(LangValue::Matrix(m.into_iter().skip(1).collect())),
             _ => Ok(LangValue::List(vec![])),
+        },
+        JV::Append => match y {
+            // monadik `,` = ravel (J): skalar -> singleton, list -> dirinya,
+            // matrix -> diratakan jadi list 1-D
+            LangValue::List(l) => Ok(LangValue::List(l)),
+            LangValue::Matrix(m) => Ok(LangValue::List(m.into_iter().flatten().collect())),
+            s => Ok(LangValue::List(vec![s])),
+        },
+        JV::Raze => match y {
+            // monadik `;` = raze: buka satu tingkat nesting
+            LangValue::List(l) => {
+                let mut out = Vec::new();
+                for e in l {
+                    match e {
+                        LangValue::List(inner) => out.extend(inner),
+                        LangValue::Matrix(m) => out.extend(m.into_iter().flatten()),
+                        s => out.push(s),
+                    }
+                }
+                Ok(LangValue::List(out))
+            }
+            LangValue::Matrix(m) => Ok(LangValue::List(m.into_iter().flatten().collect())),
+            s => Ok(s),
+        },
+        JV::BaseDecode => match y {
+            LangValue::List(digits) => base_decode(2, &digits, pos, line),
+            s => Ok(s), // 1 digit: nilainya sendiri
+        },
+        JV::AntiBase => match y {
+            LangValue::Int(n) => {
+                let ds = antibase_digits(2, n, pos, line)?;
+                Ok(LangValue::List(ds))
+            }
+            _ => Err(jerr("domain error: #: needs an int", pos, line)),
+        },
+        JV::Transpose => match y {
+            LangValue::Matrix(m) => Ok(LangValue::Matrix(transpose_rows(m, pos, line)?)),
+            LangValue::List(l) => {
+                // list-of-lists persegi -> transpose; selain itu identitas
+                // (J: `|:` pada rank-1 tidak mengubah apa pun)
+                let all_rows = l.iter().all(|e| matches!(e, LangValue::List(_)));
+                if all_rows && !l.is_empty() {
+                    let rows: Vec<Vec<LangValue>> = l
+                        .into_iter()
+                        .map(|e| match e {
+                            LangValue::List(r) => r,
+                            _ => unreachable!(),
+                        })
+                        .collect();
+                    Ok(LangValue::List(
+                        transpose_rows(rows, pos, line)?
+                            .into_iter()
+                            .map(LangValue::List)
+                            .collect(),
+                    ))
+                } else {
+                    Ok(LangValue::List(l))
+                }
+            }
+            other => Ok(other),
         },
         _ => match y {
             LangValue::List(l) => {
@@ -830,6 +998,17 @@ fn mon1(jv: JV, y: LangValue, pos: usize, line: usize) -> Result<LangValue, Lang
                     out.push(mon1_scalar(jv, e, pos, line)?);
                 }
                 Ok(LangValue::List(out))
+            }
+            LangValue::Matrix(m) => {
+                let mut out = Vec::with_capacity(m.len());
+                for row in m {
+                    let mut r2 = Vec::with_capacity(row.len());
+                    for e in row {
+                        r2.push(mon1_scalar(jv, e, pos, line)?);
+                    }
+                    out.push(r2);
+                }
+                Ok(LangValue::Matrix(out))
             }
             other => mon1_scalar(jv, other, pos, line),
         },
@@ -893,6 +1072,80 @@ fn mon1_scalar(jv: JV, y: LangValue, pos: usize, line: usize) -> Result<LangValu
 
 fn dy2(jv: JV, x: &LangValue, y: &LangValue, pos: usize, line: usize) -> Result<LangValue, LangError> {
     match jv {
+        JV::Shape => {
+            // dyadik `$` = reshape: bentuk `x` (skalar/list Int), isi `y`
+            // diisi siklik (semantik J)
+            let shape = match x {
+                LangValue::Int(n) => vec![*n],
+                LangValue::List(items) => {
+                    let mut sh = Vec::with_capacity(items.len());
+                    for it in items {
+                        sh.push(as_int(it, pos, line, "reshape")?);
+                    }
+                    sh
+                }
+                _ => return Err(jerr("domain error: shape must be ints", pos, line)),
+            };
+            reshape(&shape, &as_items(y), pos, line)
+        }
+        JV::BaseDecode => {
+            let digits = as_items(y);
+            match x {
+                LangValue::Int(b) => base_decode(*b, &digits, pos, line),
+                LangValue::List(bs) => {
+                    if bs.len() != digits.len() {
+                        return Err(jerr("length error: #. bases vs digits", pos, line));
+                    }
+                    let mut acc: i64 = 0;
+                    for (b, d) in bs.iter().zip(digits.iter()) {
+                        let b = as_int(b, pos, line, "#. base")?;
+                        let d = as_int(d, pos, line, "#. digit")?;
+                        acc = acc
+                            .checked_mul(b)
+                            .and_then(|a| a.checked_add(d))
+                            .ok_or_else(|| jerr("domain error: overflow", pos, line))?;
+                    }
+                    Ok(LangValue::Int(acc))
+                }
+                _ => Err(jerr("domain error: #. needs int base", pos, line)),
+            }
+        }
+        JV::AntiBase => {
+            let b = match x {
+                LangValue::Int(n) => *n,
+                _ => return Err(jerr("domain error: #: needs int base", pos, line)),
+            };
+            match y {
+                LangValue::Int(n) => {
+                    let ds = antibase_digits(b, *n, pos, line)?;
+                    Ok(LangValue::List(ds))
+                }
+                LangValue::List(ys) => {
+                    let mut rows: Vec<Vec<LangValue>> = Vec::with_capacity(ys.len());
+                    let mut maxlen = 1usize;
+                    for e in ys {
+                        let n = as_int(e, pos, line, "#: value")?;
+                        let ds = antibase_digits(b, n, pos, line)?;
+                        maxlen = maxlen.max(ds.len());
+                        rows.push(ds);
+                    }
+                    // pad nol di depan agar semua baris sama panjang (gaya J)
+                    for r in rows.iter_mut() {
+                        while r.len() < maxlen {
+                            r.insert(0, LangValue::Int(0));
+                        }
+                    }
+                    Ok(LangValue::List(
+                        rows.into_iter().map(LangValue::List).collect(),
+                    ))
+                }
+                _ => Err(jerr("domain error: #: needs ints", pos, line)),
+            }
+        }
+        JV::Raze => {
+            // dyadik `;` = link (aproksimasi tanpa box): List [x, y]
+            Ok(LangValue::List(vec![x.clone(), y.clone()]))
+        }
         JV::Append => {
             let (a, b) = (x.clone(), y.clone());
             Ok(match (a, b) {
@@ -911,6 +1164,9 @@ fn dy2(jv: JV, x: &LangValue, y: &LangValue, pos: usize, line: usize) -> Result<
             })
         }
         JV::Take => {
+            if let LangValue::Matrix(m) = y {
+                return matrix_take(m, as_int(x, pos, line, "take")?, pos, line);
+            }
             let n = as_int(x, pos, line, "take")?;
             let items = as_items(y);
             let len = items.len() as i64;
@@ -934,6 +1190,17 @@ fn dy2(jv: JV, x: &LangValue, y: &LangValue, pos: usize, line: usize) -> Result<
             Ok(LangValue::List(out))
         }
         JV::Drop => {
+            if let LangValue::Matrix(m) = y {
+                let n = as_int(x, pos, line, "drop")?;
+                let len = m.len() as i64;
+                let out = if n >= 0 {
+                    m.iter().skip(n.min(len) as usize).cloned().collect()
+                } else {
+                    let keep = (len + n).max(0) as usize;
+                    m.iter().take(keep).cloned().collect()
+                };
+                return Ok(LangValue::Matrix(out));
+            }
             let n = as_int(x, pos, line, "drop")?;
             let items = as_items(y);
             let len = items.len() as i64;
@@ -946,6 +1213,9 @@ fn dy2(jv: JV, x: &LangValue, y: &LangValue, pos: usize, line: usize) -> Result<
             Ok(LangValue::List(out))
         }
         JV::Copy | JV::Tally => {
+            if let LangValue::Matrix(m) = y {
+                return matrix_copy(m, x, pos, line);
+            }
             match (x, y) {
                 (LangValue::Int(n), LangValue::List(l)) => {
                     let n = *n;
@@ -980,6 +1250,17 @@ fn dy2(jv: JV, x: &LangValue, y: &LangValue, pos: usize, line: usize) -> Result<
             }
         }
         JV::Rotate | JV::Reverse => {
+            if let LangValue::Matrix(m) = y {
+                let n = as_int(x, pos, line, "rotate")?;
+                let len = m.len();
+                if len == 0 {
+                    return Ok(LangValue::Matrix(m.clone()));
+                }
+                let s = ((n % len as i64) + len as i64) as usize % len;
+                let mut rows: Vec<Vec<LangValue>> = m[s..].to_vec();
+                rows.extend_from_slice(&m[..s]);
+                return Ok(LangValue::Matrix(rows));
+            }
             let n = as_int(x, pos, line, "rotate")?;
             match y {
                 LangValue::List(l) if !l.is_empty() => {
@@ -1031,9 +1312,257 @@ fn as_items(v: &LangValue) -> Vec<LangValue> {
     }
 }
 
+/// Batas jumlah elemen hasil reshape / tabel `i.` (hindari OOM).
+const SHAPE_CAP: usize = 1_000_000;
+
+/// Dyadic `$` = reshape: isi siklik (semantik J); shape 2 dimensi ->
+/// [`LangValue::Matrix`], 1 dimensi -> list, 0 dimensi -> skalar.
+fn reshape(
+    shape: &[i64],
+    items: &[LangValue],
+    pos: usize,
+    line: usize,
+) -> Result<LangValue, LangError> {
+    if shape.iter().any(|&d| d < 0) {
+        return Err(jerr("domain error: negative shape", pos, line));
+    }
+    let mut total: i64 = 1;
+    for &d in shape {
+        total = match total.checked_mul(d) {
+            Some(t) => t,
+            None => return Err(jerr("domain error: shape too large", pos, line)),
+        };
+    }
+    if total > SHAPE_CAP as i64 {
+        return Err(jerr("domain error: shape too large", pos, line));
+    }
+    let fill = |k: usize| -> LangValue {
+        if items.is_empty() {
+            LangValue::Int(0)
+        } else {
+            items[k % items.len()].clone()
+        }
+    };
+    match shape.len() {
+        0 => Ok(items.first().cloned().unwrap_or(LangValue::Int(0))),
+        1 => {
+            let n = shape[0] as usize;
+            Ok(LangValue::List((0..n).map(fill).collect()))
+        }
+        2 => {
+            let (r, c) = (shape[0] as usize, shape[1] as usize);
+            let mut rows = Vec::with_capacity(r);
+            let mut k = 0usize;
+            for _ in 0..r {
+                let mut row = Vec::with_capacity(c);
+                for _ in 0..c {
+                    row.push(fill(k));
+                    k += 1;
+                }
+                rows.push(row);
+            }
+            Ok(LangValue::Matrix(rows))
+        }
+        _ => Err(jerr("domain error: rank > 2 not supported", pos, line)),
+    }
+}
+
+/// Monadik `i.` dengan shape list: tabel odometer `i. 2 3` (rank <= 2).
+fn ints_table(shape: &[LangValue], pos: usize, line: usize) -> Result<LangValue, LangError> {
+    let mut dims = Vec::with_capacity(shape.len());
+    for s in shape {
+        let d = as_int(s, pos, line, "i. shape")?;
+        if d < 0 {
+            return Err(jerr("domain error: i. shape negative", pos, line));
+        }
+        dims.push(d);
+    }
+    match dims.len() {
+        1 => Ok(LangValue::List((0..dims[0]).map(LangValue::Int).collect())),
+        2 => {
+            let (r, c) = (dims[0] as usize, dims[1] as usize);
+            if r.checked_mul(c).map(|n| n > SHAPE_CAP).unwrap_or(true) {
+                return Err(jerr("domain error: shape too large", pos, line));
+            }
+            let mut rows = Vec::with_capacity(r);
+            let mut k = 0i64;
+            for _ in 0..r {
+                let mut row = Vec::with_capacity(c);
+                for _ in 0..c {
+                    row.push(LangValue::Int(k));
+                    k += 1;
+                }
+                rows.push(row);
+            }
+            Ok(LangValue::Matrix(rows))
+        }
+        _ => Err(jerr("domain error: i. rank > 2 not supported", pos, line)),
+    }
+}
+
+/// `b #. digits` — decode big-endian dengan formula J: `acc = acc*b + digit`.
+fn base_decode(
+    b: i64,
+    digits: &[LangValue],
+    pos: usize,
+    line: usize,
+) -> Result<LangValue, LangError> {
+    let mut acc: i64 = 0;
+    for d in digits {
+        let dv = as_int(d, pos, line, "#. digit")?;
+        acc = acc
+            .checked_mul(b)
+            .and_then(|a| a.checked_add(dv))
+            .ok_or_else(|| jerr("domain error: overflow", pos, line))?;
+    }
+    Ok(LangValue::Int(acc))
+}
+
+/// `b #: y` — digit minimal (big-endian) dengan radix `b >= 2`, sehingga
+/// `b #. (b #: y) == y`; `y == 0` -> satu digit 0.
+fn antibase_digits(b: i64, y: i64, pos: usize, line: usize) -> Result<Vec<LangValue>, LangError> {
+    if b < 2 {
+        return Err(jerr("domain error: #: base must be >= 2", pos, line));
+    }
+    if y < 0 {
+        return Err(jerr("domain error: #: of negative", pos, line));
+    }
+    let mut lsb: Vec<i64> = Vec::new();
+    let mut v = y;
+    if v == 0 {
+        lsb.push(0);
+    }
+    while v > 0 {
+        lsb.push(v % b);
+        v /= b;
+    }
+    lsb.reverse();
+    Ok(lsb.into_iter().map(LangValue::Int).collect())
+}
+
+/// Transpose baris array rank-2 (harus persegi, else length error).
+fn transpose_rows(
+    m: Vec<Vec<LangValue>>,
+    pos: usize,
+    line: usize,
+) -> Result<Vec<Vec<LangValue>>, LangError> {
+    let cols = m.first().map(|r| r.len()).unwrap_or(0);
+    if m.iter().any(|r| r.len() != cols) {
+        return Err(jerr("length error: |: rows must be rectangular", pos, line));
+    }
+    let mut out: Vec<Vec<LangValue>> = vec![Vec::with_capacity(m.len()); cols];
+    for row in &m {
+        for (j, v) in row.iter().enumerate() {
+            out[j].push(v.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Dyadic `{.` pada matrix: ambil `n` baris (negatif: dari akhir) dengan
+/// pad baris nol gaya J.
+fn matrix_take(
+    m: &[Vec<LangValue>],
+    n: i64,
+    pos: usize,
+    line: usize,
+) -> Result<LangValue, LangError> {
+    let _ = (pos, line);
+    let len = m.len() as i64;
+    let cols = m.first().map(|r| r.len()).unwrap_or(0);
+    let zero_row = || vec![LangValue::Int(0); cols];
+    let mut rows: Vec<Vec<LangValue>> = if n >= 0 {
+        let take = n.min(len) as usize;
+        let mut v: Vec<Vec<LangValue>> = m[..take].to_vec();
+        while (v.len() as i64) < n {
+            v.push(zero_row());
+        }
+        v
+    } else {
+        let take = (-n).min(len) as usize;
+        let start = len as usize - take;
+        let pad = (-n).max(0) as usize - take;
+        let mut v: Vec<Vec<LangValue>> = (0..pad).map(|_| zero_row()).collect();
+        v.extend(m[start..].iter().cloned());
+        v
+    };
+    if n == 0 {
+        rows.clear();
+    }
+    Ok(LangValue::Matrix(rows))
+}
+
+/// Dyadic `#` pada matrix: duplikasi baris (count skalar atau per-baris).
+fn matrix_copy(
+    m: &[Vec<LangValue>],
+    x: &LangValue,
+    pos: usize,
+    line: usize,
+) -> Result<LangValue, LangError> {
+    let counts: Vec<i64> = match x {
+        LangValue::Int(n) => vec![*n; m.len()],
+        LangValue::List(ns) => {
+            if ns.len() != m.len() {
+                return Err(jerr("length error: copy", pos, line));
+            }
+            let mut cs = Vec::with_capacity(ns.len());
+            for n in ns {
+                cs.push(as_int(n, pos, line, "copy")?);
+            }
+            cs
+        }
+        _ => return Err(jerr("domain error: copy", pos, line)),
+    };
+    let mut rows = Vec::new();
+    for (row, &n) in m.iter().zip(counts.iter()) {
+        for _ in 0..n.max(0) {
+            rows.push(row.clone());
+        }
+    }
+    Ok(LangValue::Matrix(rows))
+}
+
 /// Scalar extension untuk verb numerik/perbandingan.
 fn zip2(jv: JV, x: &LangValue, y: &LangValue, pos: usize, line: usize) -> Result<LangValue, LangError> {
     match (x, y) {
+        (LangValue::Matrix(a), LangValue::Matrix(b)) => {
+            if a.len() != b.len()
+                || a.iter().zip(b.iter()).any(|(p, q)| p.len() != q.len())
+            {
+                return Err(jerr("length error", pos, line));
+            }
+            let mut out = Vec::with_capacity(a.len());
+            for (p, q) in a.iter().zip(b.iter()) {
+                let mut row = Vec::with_capacity(p.len());
+                for (u, v) in p.iter().zip(q.iter()) {
+                    row.push(scalar2(jv, u, v, pos, line)?);
+                }
+                out.push(row);
+            }
+            Ok(LangValue::Matrix(out))
+        }
+        (LangValue::Matrix(a), s) => {
+            let mut out = Vec::with_capacity(a.len());
+            for p in a {
+                let mut row = Vec::with_capacity(p.len());
+                for u in p {
+                    row.push(scalar2(jv, u, s, pos, line)?);
+                }
+                out.push(row);
+            }
+            Ok(LangValue::Matrix(out))
+        }
+        (s, LangValue::Matrix(b)) => {
+            let mut out = Vec::with_capacity(b.len());
+            for p in b {
+                let mut row = Vec::with_capacity(p.len());
+                for v in p {
+                    row.push(scalar2(jv, s, v, pos, line)?);
+                }
+                out.push(row);
+            }
+            Ok(LangValue::Matrix(out))
+        }
         (LangValue::List(a), LangValue::List(b)) => {
             if a.len() != b.len() {
                 return Err(jerr("length error", pos, line));
@@ -1395,6 +1924,210 @@ mod tests {
     fn empty_source_is_unit() {
         assert_eq!(ev(""), LangValue::Unit);
         assert_eq!(ev("   "), LangValue::Unit);
+    }
+
+    // ---- dyadic i. (index-of) lanjutan ----
+
+    #[test]
+    fn index_of_multi_and_missing() {
+        assert_eq!(ev("2 3 4 i. 2 9"), ints(&[0, 3])); // tidak ketemu = panjang
+        assert_eq!(ev("2 3 i. 2 3"), ints(&[0, 1]));
+    }
+
+    // ---- #. base decode ----
+
+    #[test]
+    fn base_decode_monadic() {
+        assert_eq!(ev("#. 1 0 1"), LangValue::Int(5));
+        assert_eq!(ev("#. 1 1 1 1"), LangValue::Int(15));
+        assert_eq!(ev("#. 0"), LangValue::Int(0));
+        assert_eq!(ev("#. 1"), LangValue::Int(1));
+    }
+
+    #[test]
+    fn base_decode_dyadic() {
+        assert_eq!(ev("2 #. 1 0 1"), LangValue::Int(5));
+        assert_eq!(ev("8 #. 7 7"), LangValue::Int(63));
+        assert_eq!(ev("10 #. 2 5"), LangValue::Int(25));
+        assert_eq!(ev("2 #. 3"), LangValue::Int(3)); // 1 digit
+        // mixed radix: 24 60 60 #. 1 2 3 = 1*3600 + 2*60 + 3
+        assert_eq!(ev("24 60 60 #. 1 2 3"), LangValue::Int(3723));
+    }
+
+    #[test]
+    fn base_decode_length_error() {
+        let e = is_err("2 3 #. 1 2 3 4");
+        assert!(e.message.contains("length error"), "{}", e.message);
+    }
+
+    // ---- #: antibase ----
+
+    #[test]
+    fn antibase_monadic() {
+        assert_eq!(ev("#: 5"), ints(&[1, 0, 1]));
+        assert_eq!(ev("#: 11"), ints(&[1, 0, 1, 1]));
+        assert_eq!(ev("#: 0"), ints(&[0]));
+        // roundtrip: 2 #. (#: y) == y
+        assert_eq!(ev("2 #. #: 11"), LangValue::Int(11));
+    }
+
+    #[test]
+    fn antibase_dyadic() {
+        assert_eq!(ev("2 #: 11"), ints(&[1, 0, 1, 1]));
+        assert_eq!(ev("3 #: 7"), ints(&[2, 1]));
+        assert_eq!(ev("3 #. 3 #: 7"), LangValue::Int(7));
+        // tabel: tiap elemen y di-antibase
+        assert_eq!(
+            ev("2 #: 1 2 3"),
+            LangValue::List(vec![ints(&[0, 1]), ints(&[1, 0]), ints(&[1, 1])])
+        );
+    }
+
+    #[test]
+    fn antibase_domain_errors() {
+        let e = is_err("#: -1");
+        assert!(e.message.contains("domain error"), "{}", e.message);
+        let e = is_err("1 #: 5");
+        assert!(e.message.contains("domain error"), "{}", e.message);
+    }
+
+    // ---- $ reshape dyadik ----
+
+    fn mat(rows: &[&[i64]]) -> LangValue {
+        LangValue::Matrix(
+            rows.iter()
+                .map(|r| r.iter().map(|&v| LangValue::Int(v)).collect())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn reshape_dyadic() {
+        assert_eq!(ev("2 3 $ i. 6"), mat(&[&[0, 1, 2], &[3, 4, 5]]));
+        // isi siklik
+        assert_eq!(ev("2 2 $ 1 2 3"), mat(&[&[1, 2], &[3, 1]]));
+        assert_eq!(ev("2 3 $ 5"), mat(&[&[5, 5, 5], &[5, 5, 5]]));
+        // 1 dimensi tetap list
+        assert_eq!(ev("3 $ 4"), ints(&[4, 4, 4]));
+        assert_eq!(ev("4 $ 1 2"), ints(&[1, 2, 1, 2]));
+    }
+
+    #[test]
+    fn shape_tally_matrix() {
+        assert_eq!(ev("$ 2 3 $ i. 6"), ints(&[2, 3]));
+        assert_eq!(ev("# 2 3 $ i. 6"), LangValue::Int(2));
+    }
+
+    #[test]
+    fn reshape_rank_error() {
+        let e = is_err("2 2 2 $ 1");
+        assert!(e.message.contains("rank"), "{}", e.message);
+        let e = is_err("i. 2 2 2");
+        assert!(e.message.contains("rank"), "{}", e.message);
+    }
+
+    // ---- |: transpose ----
+
+    #[test]
+    fn transpose_matrix() {
+        assert_eq!(ev("|: 2 3 $ i. 6"), LangValue::Matrix(vec![
+            vec![LangValue::Int(0), LangValue::Int(3)],
+            vec![LangValue::Int(1), LangValue::Int(4)],
+            vec![LangValue::Int(2), LangValue::Int(5)],
+        ]));
+        // double transpose = identitas (pakai kurung; tanpa kurung `|: |:`
+        // membentuk hook, gaya J)
+        assert_eq!(ev("|: (|: 2 3 $ i. 6)"), mat(&[&[0, 1, 2], &[3, 4, 5]]));
+        // rank-1: identitas
+        assert_eq!(ev("|: 1 2 3"), ints(&[1, 2, 3]));
+    }
+
+    // ---- ; raze & , ravel ----
+
+    #[test]
+    fn raze_and_ravel() {
+        // raze dengan kurung (tanpa kurung `; i. 2 2` membentuk hook -> link)
+        assert_eq!(ev("; (i. 2 2)"), ints(&[0, 1, 2, 3]));
+        assert_eq!(ev(", 2 3 $ i. 6"), ints(&[0, 1, 2, 3, 4, 5]));
+        assert_eq!(ev(", 5"), ints(&[5]));
+        assert_eq!(ev(", 1 2"), ints(&[1, 2]));
+    }
+
+    #[test]
+    fn dyadic_link_and_raze_roundtrip() {
+        // link `x ; y` = List [x, y] (aproksimasi box: elemen list tetap nested)
+        assert_eq!(
+            ev("1 ; 2 3"),
+            LangValue::List(vec![LangValue::Int(1), ints(&[2, 3])])
+        );
+        // raze membuka satu tingkat nesting
+        assert_eq!(ev("; (1 ; 2 3)"), ints(&[1, 2, 3]));
+        // hook `; i. 3` = 3 ; (i. 3)
+        assert_eq!(
+            ev("; i. 3"),
+            LangValue::List(vec![LangValue::Int(3), ints(&[0, 1, 2])])
+        );
+    }
+
+    // ---- aritmetika matrix ----
+
+    #[test]
+    fn matrix_arithmetic() {
+        assert_eq!(ev("(2 2 $ i. 4) + 10"), mat(&[&[10, 11], &[12, 13]]));
+        assert_eq!(ev("- 2 2 $ i. 4"), mat(&[&[0, -1], &[-2, -3]]));
+        assert_eq!(ev("(2 2 $ i. 4) + 2 2 $ i. 4"), mat(&[&[0, 2], &[4, 6]]));
+        assert_eq!(ev("(2 2 $ i. 4) < 2"), LangValue::Matrix(vec![
+            vec![LangValue::Bool(true), LangValue::Bool(true)],
+            vec![LangValue::Bool(false), LangValue::Bool(false)],
+        ]));
+        let e = is_err("(2 2 $ i. 4) + 3 3 $ 1");
+        assert!(e.message.contains("length error"), "{}", e.message);
+    }
+
+    #[test]
+    fn matrix_row_verbs() {
+        // monadik {. } }. |. bekerja per baris
+        assert_eq!(ev("{. 2 3 $ i. 6"), ints(&[0, 1, 2]));
+        assert_eq!(ev("}. 2 3 $ i. 6"), mat(&[&[3, 4, 5]]));
+        assert_eq!(ev("|. 2 3 $ i. 6"), mat(&[&[3, 4, 5], &[0, 1, 2]]));
+        assert_eq!(ev("1 |. i. 3 2"), mat(&[&[2, 3], &[4, 5], &[0, 1]]));
+        // dyadik take/drop per baris dengan pad baris nol
+        assert_eq!(ev("3 {. 2 3 $ i. 6"), mat(&[&[0, 1, 2], &[3, 4, 5], &[0, 0, 0]]));
+        assert_eq!(ev("1 }. i. 3 2"), mat(&[&[2, 3], &[4, 5]]));
+        // copy per baris
+        assert_eq!(ev("2 # 2 2 $ 1 2"), LangValue::Matrix(vec![
+            vec![LangValue::Int(1), LangValue::Int(2)],
+            vec![LangValue::Int(1), LangValue::Int(2)],
+            vec![LangValue::Int(1), LangValue::Int(2)],
+            vec![LangValue::Int(1), LangValue::Int(2)],
+        ]));
+    }
+
+    // ---- adverb \ (prefix scan & infix) ----
+
+    #[test]
+    fn prefix_scan_adverb() {
+        assert_eq!(ev("+/\\ 1 2 3"), ints(&[1, 3, 6]));
+        assert_eq!(ev("*/\\ 1 2 3"), ints(&[1, 2, 6]));
+        assert_eq!(ev("-/\\ 10 3 1"), ints(&[10, 7, 8])); // fold kanan: 10-(3-1)
+        assert_eq!(ev("<./\\ 3 1 2"), ints(&[3, 1, 1]));
+        assert_eq!(ev(">./\\ 3 1 2"), ints(&[3, 3, 3]));
+        assert_eq!(ev("+/\\ 5"), LangValue::Int(5));
+    }
+
+    #[test]
+    fn infix_windows_adverb() {
+        assert_eq!(ev("2 +\\ 1 2 3"), ints(&[3, 5]));
+        assert_eq!(ev("2 */\\ 1 2 3 4"), ints(&[2, 6, 12]));
+        assert_eq!(ev("1 +\\ 1 2 3"), ints(&[1, 2, 3]));
+        let e = is_err("0 +\\ 1 2 3");
+        assert!(e.message.contains("domain error"), "{}", e.message);
+    }
+
+    #[test]
+    fn assigned_prefix_adverb_verb() {
+        let src = "msum =: +/\\\nmsum 1 2 3";
+        assert_eq!(ev(src), ints(&[1, 3, 6]));
     }
 }
 

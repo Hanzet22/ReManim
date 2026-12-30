@@ -1,6 +1,6 @@
 # @hg-base-org/remanim
 
-Native N-API geometry, animation, and math-language primitives for ReManim **v1.0.3**.
+Native N-API geometry, animation, and math-language primitives for ReManim **v1.0.4**.
 
 ## Install
 
@@ -45,6 +45,19 @@ r.kvmDisassemble("a: 5\nf: {x*a}\nf 3"); // listing per-op (PushConst/StoreName/
 r.kvmOpCount("1+2*3");                   // jumlah instruksi bytecode
 ```
 
+## LaTeX ↔ MathML converters + KaTeX validation
+
+Baru di v1.0.4: konverter dua arah LaTeX ↔ MathML dan validasi gaya-KaTeX
+langsung dari addon (native `remanim-math`):
+
+```js
+r.latexToMathml("\\frac{a}{b}");
+// "<math><mrow><mfrac>...</mfrac></mrow></math>"
+r.mathmlToLatex("<math><msqrt><mi>x</mi></msqrt></math>"); // "\\sqrt{x}"
+r.validateKatex("x^2 + 1");        // ok
+r.validateKatex("\\bogus");        // throws Error (saran Levenshtein disertakan)
+```
+
 ## API
 
 - Geometry: `lineLength`, `circleCurveCount`
@@ -54,6 +67,7 @@ r.kvmOpCount("1+2*3");                   // jumlah instruksi bytecode
 - Konstanta 3D mobject: `surfaceQuadCount`, `sphereQuadCount`, `torusQuadCount`, `cubeFaceCount`, `alignCurveCount`
 - Struktur math: `latexGlyphCount`, `mathmlGlyphCount`, `latexMatrixInfo`
 - Math-language interpreters: `langLanguages`, `langEval`, `langEvalLatex`, `langEvalSummary`, `haskellEval`, `jEval`, `kEval`, `leanEval`, `pascalEval`, `perlEval`, `kvmDisassemble`, `kvmOpCount`
+- Konverter math & validasi (v1.0.4): `latexToMathml`, `mathmlToLatex`, `validateKatex`
 - Metadata: `version`
 
 Bézier functions accept four control points as twelve numeric coordinates followed by parameter `t`; they return a three-element `[x, y, z]` array.

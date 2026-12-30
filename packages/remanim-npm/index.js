@@ -40,4 +40,8 @@ module.exports = {
   perlEval: native.perlEval,
   kvmDisassemble: native.kvmDisassemble,
   kvmOpCount: native.kvmOpCount,
+  // v1.0.4 — konverter LaTeX <-> MathML + validasi KaTeX
+  latexToMathml: native.latexToMathml,
+  mathmlToLatex: native.mathmlToLatex,
+  validateKatex: native.validateKatex,
 };

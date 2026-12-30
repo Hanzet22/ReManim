@@ -1,8 +1,9 @@
 //! ReManim renderer.
 //!
 //! Jalur render sesuai filosofi gabungan CE + GL:
-//! - `raster`: offline, frame-by-frame ke PNG (ala ManimCE Cairo)
-//! - `photo` : export foto PNG transparan / JPEG
+//! - `raster`: offline, frame-by-frame ke PNG (ala ManimCE Cairo),
+//!   dengan supersampling AA opsional ([`downsample_pixmap`], SSAA)
+//! - `photo` : export foto PNG transparan / JPEG + **APNG** animasi
 //! - `video` : frame -> MP4 / WebM / GIF / PNG sequence
 //! - `gpu`   : render offscreen via **OpenGL** (feature `opengl`) dan
 //!             **Vulkan** (feature `vulkan`) dengan fallback software
@@ -19,7 +20,9 @@ pub use gpu::{
     triangulate_fan, GpuBackend, GpuCapabilities, GpuError, GpuFrame, GpuRenderer, Mat4, Mesh,
     MeshVertex, SoftwareGpuFallback, SubMesh, FRAGMENT_SHADER_GLSL, VERTEX_SHADER_GLSL,
 };
-pub use photo::{PhotoConfig, PhotoExporter};
-pub use raster::{FrameSize, RasterRenderer};
+pub use photo::{apng_bytes, pixmap_to_straight_rgba, save_apng, PhotoConfig, PhotoExporter};
+pub use raster::{downsample_pixmap, pixmap_to_png_bytes, FrameSize, RasterRenderer};
 pub use remanim_core::three::{sort_by_depth, Camera3D};
-pub use video::{probe_ffmpeg, Container, FrameCallback, Quality, RenderConfig, VideoWriter};
+pub use video::{
+    container_from_path, probe_ffmpeg, Container, FrameCallback, Quality, RenderConfig, VideoWriter,
+};

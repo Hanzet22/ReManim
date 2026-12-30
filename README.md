@@ -8,10 +8,42 @@ ReManim is a Rust-first vector animation engine inspired by Manim Community Edit
 - JSR: [@hanzet22/remanim](https://jsr.io/@hanzet22/remanim)
 - Rust crates: [crates.io search](https://crates.io/search?q=remanim)
 
-**v1.0.3** ships the synchronized API across all three registries
-(1.0.0/1.0.1/1.0.2 are immutable on npm). New in 1.0.3 — see
+**v1.0.4** ships the synchronized API across all three registries
+(1.0.0–1.0.3 are immutable on npm). New in 1.0.4 — see
 [docs/COVERAGE.md](docs/COVERAGE.md) for the full feature-parity matrix
 against ManimCE & ManimGL:
+
+- **GPU backends matured (feature-gated)**: `GlConfig` (MSAA with
+  sample clamping, straight/premultiplied alpha, mesh batching) and the
+  alpha-blending fix (`glBlendFuncSeparate` — identical semantics on both
+  backends); Vulkan device ranking (discrete-first), opt-in validation
+  layers (`REMANIM_VK_VALIDATION=1`), two-attachment MSAA, frame API split
+  (`begin_frame/draw_meshes/end_frame`), process-global SPIR-V cache.
+- **Rendering/export**: supersampling AA (`RasterRenderer::with_ssaa`),
+  **APNG** output (`apng_bytes`/`save_apng`), `jpeg_quality` + photo
+  `scale`, `Quality::preset()` → x264/x265 preset, `RenderConfig.gop_size`,
+  `container_from_path`.
+- **Math-language interpreters matured**: Haskell list comprehensions +
+  `where` + 16 new builtins; J rank-2 matrices + `$. #. #: |: ;` + `\`
+  scan/infix; K six new opcodes (`Take/Drop/Reshape/Decode/Bits/Not`) +
+  EachLeft/EachRight + eval↔VM parity table (50 programs); Lean `Int`
+  arithmetic + `decide`/`rfl`; Pascal `case..of`; Perl ternary + `substr`.
+- **Math stack**: LaTeX symbol table 184 → **337 commands** (+`\boxed`,
+  `\mathcal`, `\pmod`, KaTeX `UnknownEnvironment`/`UnmatchedLeftRight`
+  error kinds, `MathTex::from_lines`), real MathML `munder` below-layout,
+  full `mathvariant` Unicode tables, 225 named entities, `scriptlevel`/
+  `displaystyle`, five `menclose` notations.
+- **Core**: full ManimCE palette (A–E families + aliases) with
+  `color_gradient`/`color_by_name`, `dashed_line`/`dashed_vmobject`,
+  `dot`, `arc_between_points`, `curved_arrow`/`curved_double_arrow`,
+  `NumberLine::get_tick_marks/get_tick_labels`, `ValueTracker` aliases.
+- **JS packages**: npm addon +`latexToMathml`/`mathmlToLatex`/`validateKatex`;
+  JSR pure-TS **LaTeX↔MathML converters** (`LATEX_SYMBOLS` — 341 commands,
+  auto-synced from the Rust table), full **Manim color palette**
+  (`MANIM_COLORS`, `interpolateColor`, `colorGradient`), `dashedSegments`,
+  `squish`/`runningStart`.
+
+New in 1.0.3 (previous release):
 
 - **GPU render (feature-gated)**: `remanim-render::gpu` — headless offscreen
   OpenGL (`glow`, feature `opengl`) and Vulkan (`ash` + SPIR-V via `naga`,
@@ -23,7 +55,7 @@ against ManimCE & ManimGL:
   `Quality{Low..Ultra}` and `Container{Mp4, WebM, Gif, PngSeq}`,
   `VideoWriter::with_config`, `encode_with_callback`, `encode_png_sequence`,
   `probe_ffmpeg`.
-- **Math-language interpreters** (new crate `remanim-lang`): Haskell, J, K,
+- **Math-language interpreters** (crate `remanim-lang`): Haskell, J, K,
   Lean, Pascal, Perl evaluators behind the `LangEval` contract, a K bytecode
   compiler + stack VM (`kvm::{compile, KBytecode, Kvm::run, disassemble}`),
   and a LaTeX bridge (`lang_value_to_latex`, `lang_summary`,
@@ -90,6 +122,10 @@ portable surface plus pure-TS 3D/structure helpers.
 | `alignCurveCount` (morph helper) | Yes | Yes |
 | `latexGlyphCount` / `mathmlGlyphCount` | Yes | `latexGlyphCount` |
 | `latexMatrixInfo` / `mathmlMatrixInfo` | `latexMatrixInfo` | Both |
+| LaTeX ↔ MathML converters | Yes (`latexToMathml`/`mathmlToLatex`, native) | Yes (pure TS, `LATEX_SYMBOLS` 341 commands) |
+| KaTeX validation (`validateKatex`) | Yes | — |
+| Manim color palette | — | Yes (`MANIM_COLORS`, `interpolateColor`, `colorGradient`) |
+| Dashed-line segments / `squish` / `runningStart` | — | Yes |
 | Math-language evaluators (`langEval`, `jEval`, `kEval`, …) | Yes (native `remanim-lang`) | Formatting only (`escapeLatex`, `langValueToLatex`, `LANGUAGES`, `LangValue`) |
 | K bytecode introspection (`kvmDisassemble`, `kvmOpCount`) | Yes | — |
 | Rust Scene / MathText / RasterRenderer / VideoWriter / FontStack | No | No |

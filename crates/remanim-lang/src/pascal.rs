@@ -4,15 +4,16 @@
 //! - Header `program Nama;` (opsional), `const`, `var` (integer/real/
 //!   boolean/string), blok `begin ... end.`
 //! - Statement: assignment `:=`, `if/then/else` (nested), `while/do`,
-//!   `repeat/until`, `for ... to/downto ... do`, `begin/end` compound,
-//!   `write`/`writeln` (multi-argumen + format `:w:d`), pemanggilan
-//!   prosedur.
+//!   `repeat/until`, `for ... to/downto ... do`, `case ... of` (label
+//!   konstanta, daftar label, rentang `lo..hi`, `else` opsional),
+//!   `begin/end` compound, `write`/`writeln` (multi-argumen + format
+//!   `:w:d`), pemanggilan prosedur.
 //! - Prosedur & fungsi (rekursi wajib jalan; return via assignment ke
 //!   nama fungsi), parameter nilai dan parameter `var` (by-reference).
 //! - Ekspresi: `+ - * /` (real; `div`/`mod` integer), `and or not xor
 //!   shl shr` (boolean & bitwise int), perbandingan, unary minus.
-//! - Builtin: `abs sqr sqrt sin cos ln exp trunc round ord chr`.
-//!   `random` sengaja tidak ada (deterministik).
+//! - Builtin: `abs sqr sqrt sin cos ln exp trunc round ord chr odd succ
+//!   pred upcase`. `random` sengaja tidak ada (deterministik).
 //!
 //! Output semua `write`/`writeln` dikumpulkan; [`eval`] mengembalikan
 //! [`LangValue::Str`] bila program punya output, selain itu
@@ -47,7 +48,7 @@ struct Token {
 const KEYWORDS: &[&str] = &[
     "program", "var", "const", "begin", "end", "if", "then", "else", "while", "do", "repeat",
     "until", "for", "to", "downto", "div", "mod", "and", "or", "not", "xor", "shl", "shr",
-    "procedure", "function", "true", "false",
+    "procedure", "function", "true", "false", "case", "of",
 ];
 
 fn lex(src: &str) -> Result<Vec<Token>, LangError> {
@@ -231,7 +232,7 @@ fn lex(src: &str) -> Result<Vec<Token>, LangError> {
             None
         };
         if let Some(t) = two {
-            if matches!(t, ":=" | "<=" | ">=" | "<>") {
+            if matches!(t, ":=" | "<=" | ">=" | "<>" | "..") {
                 out.push(Token {
                     tok: Tok::Sym(t.to_string()),
                     line,
@@ -391,6 +392,13 @@ struct WriteArg {
     prec: Option<Expr>,
 }
 
+/// Label `case`: konstanta tunggal atau rentang `lo..hi`.
+#[derive(Debug, Clone)]
+enum CaseLabel {
+    Val(Expr),
+    Range(Expr, Expr),
+}
+
 #[derive(Debug, Clone)]
 enum Stmt {
     Assign {
@@ -423,6 +431,13 @@ enum Stmt {
         body: Box<Stmt>,
     },
     Compound(Vec<Stmt>),
+    /// `case E of L1: stmt; L2, L3: stmt; else stmts end`
+    Case {
+        line: usize,
+        subject: Expr,
+        arms: Vec<(Vec<CaseLabel>, Stmt)>,
+        else_branch: Option<Vec<Stmt>>,
+    },
     Call {
         line: usize,
         name: String,
@@ -862,6 +877,50 @@ impl Parser {
                     self.expect_kw_tok("until", "expected 'until'")?;
                     let cond = self.parse_expr()?;
                     Ok(Stmt::Repeat { line, body, cond })
+                }
+                "case" => {
+                    self.pos += 1;
+                    let subject = self.parse_expr()?;
+                    self.expect_kw_tok("of", "expected 'of' setelah ekspresi case")?;
+                    let mut arms = Vec::new();
+                    let mut else_branch = None;
+                    loop {
+                        match self.peek() {
+                            Some(Token { tok: Tok::Kw(k), .. }) if *k == "end" || *k == "else" => {
+                                break;
+                            }
+                            None => return Err(self.err("expected 'end' menutup 'case'")),
+                            _ => {}
+                        }
+                        // daftar label: `1`, `2, 3`, atau `4..6`
+                        let mut labels = Vec::new();
+                        loop {
+                            let lo = self.parse_expr()?;
+                            if self.eat_sym("..") {
+                                let hi = self.parse_expr()?;
+                                labels.push(CaseLabel::Range(lo, hi));
+                            } else {
+                                labels.push(CaseLabel::Val(lo));
+                            }
+                            if !self.eat_sym(",") {
+                                break;
+                            }
+                        }
+                        self.expect_sym(":", "setelah label case")?;
+                        let body = self.parse_stmt()?;
+                        arms.push((labels, body));
+                        self.eat_sym(";");
+                    }
+                    if self.eat_kw("else") {
+                        else_branch = Some(self.parse_stmt_list(&["end"])?);
+                    }
+                    self.expect_kw_tok("end", "expected 'end' menutup 'case'")?;
+                    Ok(Stmt::Case {
+                        line,
+                        subject,
+                        arms,
+                        else_branch,
+                    })
                 }
                 "for" => {
                     self.pos += 1;
@@ -1386,6 +1445,58 @@ impl Interp {
                 }
                 Ok(())
             }
+            Stmt::Case {
+                line,
+                subject,
+                arms,
+                else_branch,
+            } => {
+                let pos = subject.line();
+                let v = self.eval_expr(subject)?;
+                let mut matched = false;
+                'arms: for (labels, body) in arms {
+                    for label in labels {
+                        let hit = match label {
+                            CaseLabel::Val(e) => {
+                                let lv = self.eval_expr(e)?;
+                                binop(BinOp::Eq, v.clone(), lv, *line)
+                                    .map_err(|m| self.err(m, *line, pos))?
+                            }
+                            CaseLabel::Range(lo, hi) => {
+                                let a = self.eval_expr(lo)?;
+                                let b = self.eval_expr(hi)?;
+                                let ok = case_in_range(&v, &a, &b)
+                                    .map_err(|m| self.err(m, *line, pos))?;
+                                PValue::Bool(ok)
+                            }
+                        };
+                        match hit {
+                            PValue::Bool(true) => {
+                                self.exec_stmt(body)?;
+                                matched = true;
+                                break 'arms;
+                            }
+                            PValue::Bool(false) => continue,
+                            other => {
+                                return Err(self.err(
+                                    format!(
+                                        "label case harus boolean perbandingan, dapat {}",
+                                        other.ty().name()
+                                    ),
+                                    *line,
+                                    pos,
+                                ))
+                            }
+                        }
+                    }
+                }
+                if !matched {
+                    if let Some(stmts) = else_branch {
+                        self.exec_block(stmts)?;
+                    }
+                }
+                Ok(())
+            }
             Stmt::For {
                 line,
                 var,
@@ -1701,6 +1812,23 @@ fn mismatch_msg(a: &PValue, op: BinOp, b: &PValue) -> String {
     )
 }
 
+/// Cek rentang label `case` (`lo..hi`): numerik (Int/Real campur) atau
+/// string/char leksikografis.
+fn case_in_range(v: &PValue, lo: &PValue, hi: &PValue) -> Result<bool, String> {
+    if let (Some(x), Some(a), Some(b)) = (v.as_f64(), lo.as_f64(), hi.as_f64()) {
+        return Ok(x >= a && x <= b);
+    }
+    if let (PValue::Str(x), PValue::Str(a), PValue::Str(b)) = (v, lo, hi) {
+        return Ok(x >= a && x <= b);
+    }
+    Err(format!(
+        "range case: tipe tidak cocok (type mismatch): {} vs {}..{}",
+        v.ty().name(),
+        lo.ty().name(),
+        hi.ty().name()
+    ))
+}
+
 fn binop(op: BinOp, a: PValue, b: PValue, _line: usize) -> Result<PValue, String> {
     use PValue::*;
     let mismatch = || mismatch_msg(&a, op, &b);
@@ -1955,6 +2083,59 @@ fn call_builtin(
                 }
                 other => Err(e(format!(
                     "chr: argumen harus integer, dapat {}",
+                    other.ty().name()
+                ))),
+            }
+        }
+        "odd" => {
+            arity(1)?;
+            match &args[0] {
+                PValue::Int(i) => Ok(Some(PValue::Bool(i & 1 == 1))),
+                other => Err(e(format!(
+                    "odd: argumen harus integer, dapat {}",
+                    other.ty().name()
+                ))),
+            }
+        }
+        "succ" | "pred" => {
+            arity(1)?;
+            let dir: i64 = if name == "succ" { 1 } else { -1 };
+            match &args[0] {
+                PValue::Int(i) => i
+                    .checked_add(dir)
+                    .map(|v| Some(PValue::Int(v)))
+                    .ok_or_else(|| e(format!("integer overflow pada {name}"))),
+                PValue::Str(s) => {
+                    let mut chs = s.chars();
+                    let ch = chs
+                        .next()
+                        .ok_or_else(|| e(format!("{name}: string kosong")))?;
+                    if chs.next().is_some() {
+                        return Err(e(format!(
+                            "{name}: argumen harus integer atau char tunggal"
+                        )));
+                    }
+                    let code = (u32::from(ch) as i64) + dir;
+                    let c = u32::try_from(code)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .ok_or_else(|| e(format!("{name}: kode karakter di luar jangkauan")))?;
+                    Ok(Some(PValue::Str(c.to_string())))
+                }
+                other => Err(e(format!(
+                    "{name}: argumen harus integer atau char, dapat {}",
+                    other.ty().name()
+                ))),
+            }
+        }
+        "upcase" => {
+            arity(1)?;
+            match &args[0] {
+                PValue::Str(s) => Ok(Some(PValue::Str(
+                    s.chars().map(|c| c.to_ascii_uppercase()).collect(),
+                ))),
+                other => Err(e(format!(
+                    "upcase: argumen harus string/char, dapat {}",
                     other.ty().name()
                 ))),
             }
@@ -2750,5 +2931,178 @@ end."#;
     fn char_literal_hash() {
         let src = "begin writeln(chr(72) + #101 + 'llo'); end.";
         assert_eq!(out(src), "Hello\n");
+    }
+
+    // ---- case ... of ----------------------------------------------------
+
+    #[test]
+    fn case_of_basic() {
+        let src = r#"
+var x: integer;
+begin
+  x := 2;
+  case x of
+    1: writeln('satu');
+    2: writeln('dua');
+    3: writeln('tiga');
+  end;
+end."#;
+        assert_eq!(out(src), "dua\n");
+    }
+
+    #[test]
+    fn case_of_multiple_labels_and_range() {
+        let src = r#"
+var n, i: integer;
+begin
+  for i := 0 to 5 do
+  begin
+    n := i * 2;
+    case n of
+      0: writeln('nol');
+      2, 4: writeln('genap kecil');
+      6..8: writeln('genap sedang');
+    else
+      writeln('lain');
+    end;
+  end;
+end."#;
+        assert_eq!(
+            out(src),
+            "nol\ngenap kecil\ngenap kecil\ngenap sedang\ngenap sedang\nlain\n"
+        );
+    }
+
+    #[test]
+    fn case_of_no_match_no_else() {
+        let src = r#"
+var x: integer;
+begin
+  x := 9;
+  case x of
+    1: writeln('a');
+    2: writeln('b');
+  end;
+  writeln('selesai');
+end."#;
+        assert_eq!(out(src), "selesai\n");
+    }
+
+    #[test]
+    fn case_of_downto_range_and_string_labels() {
+        let src = r#"
+var c: string;
+begin
+  c := 'b';
+  case c of
+    'a': writeln('A');
+    'b', 'c': writeln('BC');
+  else
+    writeln('lain');
+  end;
+  case 'm' of
+    'a'..'l': writeln('awal');
+    'm'..'z': writeln('akhir');
+  end;
+end."#;
+        assert_eq!(out(src), "BC\nakhir\n");
+    }
+
+    #[test]
+    fn case_of_with_begin_end_block_and_nested() {
+        let src = r#"
+var x: integer;
+begin
+  x := 5;
+  case x of
+    5:
+    begin
+      case x mod 2 of
+        0: writeln('genap');
+        1: writeln('ganjil');
+      end;
+      writeln('lima');
+    end;
+  end;
+end."#;
+        assert_eq!(out(src), "ganjil\nlima\n");
+    }
+
+    #[test]
+    fn case_of_constant_ident_labels() {
+        let src = r#"
+const LIMIT = 10;
+var x: integer;
+begin
+  x := 10;
+  case x of
+    1: writeln('kecil');
+    LIMIT: writeln('batas');
+  end;
+end."#;
+        assert_eq!(out(src), "batas\n");
+    }
+
+    #[test]
+    fn case_of_type_mismatch_label() {
+        let e = err_of(r#"
+var x: integer;
+begin
+  x := 1;
+  case x of
+    'a': writeln('huruf');
+  end;
+end."#);
+        assert!(e.message.contains("tidak cocok"), "got: {}", e.message);
+    }
+
+    // ---- odd / succ / pred / upcase -------------------------------------
+
+    #[test]
+    fn odd_intrinsic() {
+        let src = r#"
+begin
+  writeln(odd(3));
+  writeln(odd(4));
+  writeln(odd(0));
+  writeln(odd(-7));
+end."#;
+        assert_eq!(out(src), "TRUE\nFALSE\nFALSE\nTRUE\n");
+    }
+
+    #[test]
+    fn succ_pred_intrinsics() {
+        let src = r#"
+var i: integer;
+begin
+  writeln(succ(41));
+  writeln(pred(0));
+  writeln(succ('a'));
+  writeln(pred('z'));
+  i := 5;
+  writeln(succ(pred(i)));
+end."#;
+        assert_eq!(out(src), "42\n-1\nb\ny\n5\n");
+    }
+
+    #[test]
+    fn upcase_intrinsic() {
+        let src = r#"
+var s: string;
+begin
+  writeln(upcase('a'));
+  writeln(upcase('halo Dunia'));
+  s := upcase('xyz');
+  writeln(s);
+end."#;
+        assert_eq!(out(src), "A\nHALO DUNIA\nXYZ\n");
+    }
+
+    #[test]
+    fn odd_wrong_type_is_error() {
+        let e = err_of("begin writeln(odd(2.5)); end.");
+        assert!(e.message.contains("odd"), "got: {}", e.message);
+        let e2 = err_of("begin writeln(succ(true)); end.");
+        assert!(e2.message.contains("succ"), "got: {}", e2.message);
     }
 }

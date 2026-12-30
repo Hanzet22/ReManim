@@ -23,11 +23,16 @@
 //! | arit  | `+ - * %` | `-` neg                   | add/sub/mul/div (Real) |
 //! |       | `^` `!`   | `!` enum                  | power / mod (`x!y = y mod x`) |
 //! |       | `\| &`    | `\|` reverse, `&` where   | max / min       |
-//! |       | `# * ,`   | `#` count, `*` first, `,` enlist | `,` join  |
-//! | band  | `< > <= >= = ~` | —                   | less/great/le/ge/eq/match(deep) |
+//! |       | `# * ,`   | `#` count, `*` first, `,` enlist | `,` join |
+//! |       | `#` `{.`  | —                         | take `n # l` / `n {. l` (siklus, negatif = ambil akhir) |
+//! |       | `_` `}.`  | `_` floor                 | drop `n _ l` / `n }. l` |
+//! |       | `$`       | `$` stringisasi           | reshape `2 3 $ l` (2-D via Matrix) |
+//! |       | `#.` `#:` | `#:` bits (antibase-2)    | `#.` decode basis |
+//! |       | `~`       | `~` not (0/1)             | match (deep)    |
+//! | band  | `< > <= >= = ~` | —                   | less/great/le/ge/eq/match(deep); juga Str (leksikografis) & Bool |
 //! | k4    | `_abs _sqrt _floor _ceil _log _exp` (monad) | — |
-//! | adv   | `'` each (monad map, diad pairwise), `/` over (fold kiri; seed `x f/ y`), `\` scan (prefix; seed `x f\ y`) |
-//! | lain  | `$[c;t;f]` kondisional, `name: expr` assignment (kanan-asosiatif, `a: b: 3`), string `"abc"` |
+//! | adv   | `'` each (monad map, diad pairwise), `/` over (fold kiri; seed `x f/ y`), `\` scan (prefix; seed `x f\ y`), `/:` each-right (`x f/: y` atau `f/:[x;y]`), `\:` each-left (`x f\: y` atau `f\:[x;y]`) |
+//! | lain  | `$[c;t;f]` kondisional (nestable), `name: expr` assignment (kanan-asosiatif, `a: b: 3`), string `"abc"`, symbol backtick `` `sym `` |
 //!
 //! Eksekusi: statement dipisah baris/`;`; hasil `eval` = nilai statement
 //! terakhir (assignment bernilai nilai yang di-assign). Scalar extension
@@ -85,6 +90,14 @@ pub enum KExpr {
         x: Box<KExpr>,
         y: Option<Box<KExpr>>,
     },
+    /// Each-left `\:` / each-right `/:` — `x f\: y` = f(x_i, y) per item x;
+    /// `x f/: y` = f(x, y_j) per item y. `left=true` berarti each-left.
+    EachLR {
+        f: Box<KExpr>,
+        x: Box<KExpr>,
+        y: Box<KExpr>,
+        left: bool,
+    },
     /// Over `/` — fold kiri (dengan atau tanpa seed).
     Fold {
         seed: Option<Box<KExpr>>,
@@ -120,6 +133,8 @@ enum KT {
     Name(String),
     Verb(&'static str),
     Adverb(char), // '\'' each, '/' over, '\' scan
+    /// Adverb dua-karakter: "/:" each-right, "\\:" each-left.
+    Adverb2(&'static str),
     Colon,
     Semi,
     LBrack,
@@ -217,6 +232,8 @@ fn lex_line(src: &str, line: usize) -> Result<Vec<KTok>, LangError> {
                     "_abs" | "_sqrt" | "_floor" | "_ceil" | "_log" | "_exp" => {
                         KT::Verb(verb_static(word))
                     }
+                    // `_` tunggal: floor (monad) / drop (diad) gaya k4
+                    "_" => KT::Verb("_"),
                     _ => {
                         return Err(kerr(
                             format!("unknown builtin {word}"),
@@ -233,6 +250,24 @@ fn lex_line(src: &str, line: usize) -> Result<Vec<KTok>, LangError> {
             after_ws = false;
             continue;
         }
+        // symbol backtick: `sym -> Str (k4 symbol)
+        if c == '`' {
+            let mut j = i + 1;
+            while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+                j += 1;
+            }
+            if j == i + 1 {
+                return Err(kerr("syntax error: backtick tanpa nama symbol", pos, line));
+            }
+            toks.push(KTok {
+                t: KT::Strk(src[i + 1..j].to_string()),
+                pos,
+                line,
+            });
+            i = j;
+            after_ws = false;
+            continue;
+        }
         // adverb (dengan varian excluded)
         if c == '\'' || c == '/' || c == '\\' {
             if c != '\'' && i + 1 < b.len() && src[i + 1..].starts_with(":'") {
@@ -242,12 +277,48 @@ fn lex_line(src: &str, line: usize) -> Result<Vec<KTok>, LangError> {
                     line,
                 ));
             }
+            // `/:` each-right / `\:` each-left (dua karakter, tanpa `'`)
+            if c != '\'' && i + 1 < b.len() && b[i + 1] == b':' {
+                let sp: &'static str = if c == '/' { "/:" } else { "\\:" };
+                toks.push(KTok {
+                    t: KT::Adverb2(sp),
+                    pos,
+                    line,
+                });
+                i += 2;
+                after_ws = false;
+                continue;
+            }
             toks.push(KTok {
                 t: KT::Adverb(c),
                 pos,
                 line,
             });
             i += 1;
+            after_ws = false;
+            continue;
+        }
+        // verb dua-karakter: {. }.
+        if (c == '{' || c == '}') && i + 1 < b.len() && b[i + 1] == b'.' {
+            let sp: &'static str = if c == '{' { "{." } else { "}." };
+            toks.push(KTok {
+                t: KT::Verb(sp),
+                pos,
+                line,
+            });
+            i += 2;
+            after_ws = false;
+            continue;
+        }
+        // verb dua-karakter: #. decode, #: bits
+        if c == '#' && i + 1 < b.len() && (b[i + 1] == b'.' || b[i + 1] == b':') {
+            let sp: &'static str = if b[i + 1] == b'.' { "#." } else { "#:" };
+            toks.push(KTok {
+                t: KT::Verb(sp),
+                pos,
+                line,
+            });
+            i += 2;
             after_ws = false;
             continue;
         }
@@ -386,6 +457,10 @@ impl P {
                         KT::Adverb(c) => Some(*c),
                         _ => None,
                     });
+                    let adv2 = self.peek2().and_then(|t| match t {
+                        KT::Adverb2(s) => Some(*s),
+                        _ => None,
+                    });
                     match adv {
                         Some('\'') => {
                             self.bump();
@@ -421,14 +496,28 @@ impl P {
                             lhs_callee = false;
                         }
                         _ => {
-                            self.bump();
-                            let (rhs, _) = self.prefix()?;
-                            lhs = KExpr::Binop {
-                                verb: v,
-                                l: Box::new(lhs),
-                                r: Box::new(rhs),
-                            };
-                            lhs_callee = false;
+                            if let Some(s) = adv2 {
+                                // `x f/: y` each-right / `x f\: y` each-left
+                                self.bump();
+                                self.bump();
+                                let rhs = self.prefix()?.0;
+                                lhs = KExpr::EachLR {
+                                    f: Box::new(KExpr::PrimF(v)),
+                                    x: Box::new(lhs),
+                                    y: Box::new(rhs),
+                                    left: s == "\\:",
+                                };
+                                lhs_callee = false;
+                            } else {
+                                self.bump();
+                                let (rhs, _) = self.prefix()?;
+                                lhs = KExpr::Binop {
+                                    verb: v,
+                                    l: Box::new(lhs),
+                                    r: Box::new(rhs),
+                                };
+                                lhs_callee = false;
+                            }
                         }
                     }
                 }
@@ -461,6 +550,48 @@ impl P {
                             f: Box::new(lhs),
                             x: Box::new(rhs),
                         },
+                    };
+                    lhs_callee = false;
+                }
+                Some(KT::Adverb2(s)) => {
+                    // lhs callable + each-left/right: f\:[x;y] / f/:[x;y]
+                    let sp = *s;
+                    self.bump();
+                    if !lhs_callee {
+                        let (pos, line) = self.cur();
+                        return Err(kerr(
+                            "syntax error: each-left/right needs a callable on its left",
+                            pos,
+                            line,
+                        ));
+                    }
+                    if self.peek() != Some(&KT::LBrack) {
+                        let (pos, line) = self.cur();
+                        return Err(kerr(
+                            "syntax error: callable each-left/right memakai bentuk f\\:[x;y]",
+                            pos,
+                            line,
+                        ));
+                    }
+                    let args = self.bracket_args()?;
+                    if args.len() != 2 {
+                        let (pos, line) = self.cur();
+                        return Err(kerr(
+                            format!(
+                                "syntax error: {} butuh [x;y] (2 argumen), got {}",
+                                sp,
+                                args.len()
+                            ),
+                            pos,
+                            line,
+                        ));
+                    }
+                    let mut it = args.into_iter();
+                    lhs = KExpr::EachLR {
+                        f: Box::new(lhs),
+                        x: Box::new(it.next().unwrap()),
+                        y: Box::new(it.next().unwrap()),
+                        left: sp == "\\:",
                     };
                     lhs_callee = false;
                 }
@@ -941,6 +1072,179 @@ mod tests {
     #[test]
     fn empty_program_is_unit() {
         assert_eq!(ev(""), LangValue::Unit);
+    }
+
+    // ---- take/drop (dyadic # / _ / {. / }.) --------------------------
+    #[test]
+    fn take_dyadic() {
+        assert_eq!(ev("3 # 1 2 3 4"), ints(&[1, 2, 3]));
+        assert_eq!(ev("-2 # 1 2 3 4"), ints(&[3, 4]));
+        assert_eq!(ev("5 # 1 2 3"), ints(&[1, 2, 3, 1, 2])); // siklus k4
+        assert_eq!(ev("3 # 5"), ints(&[5, 5, 5])); // atom -> enlist-cycle
+        assert_eq!(ev("0 # 1 2 3"), ints(&[] as &[i64]));
+    }
+    #[test]
+    fn take_dot_alias() {
+        assert_eq!(ev("2 {. 1 2 3 4"), ints(&[1, 2]));
+        assert_eq!(ev("-1 {. 1 2 3"), ints(&[3]));
+    }
+    #[test]
+    fn drop_dyadic() {
+        assert_eq!(ev("2 _ 1 2 3 4"), ints(&[3, 4]));
+        assert_eq!(ev("-1 _ 1 2 3"), ints(&[1, 2]));
+        assert_eq!(ev("5 _ 1 2"), ints(&[] as &[i64]));
+    }
+    #[test]
+    fn drop_dot_alias() {
+        assert_eq!(ev("1 }. 1 2 3"), ints(&[2, 3]));
+        assert_eq!(ev("-2 }. 1 2 3 4"), ints(&[1, 2]));
+    }
+    #[test]
+    fn monadic_underscore_is_floor() {
+        assert_eq!(ev("_ 3.7"), LangValue::Int(3));
+    }
+
+    // ---- reshape & decode & bits --------------------------------------
+    #[test]
+    fn reshape_dyadic() {
+        assert_eq!(ev("3 $ 5"), ints(&[5, 5, 5]));
+        assert_eq!(
+            ev("2 3 $ 1 2 3 4 5 6"),
+            LangValue::Matrix(vec![
+                vec![LangValue::Int(1), LangValue::Int(2), LangValue::Int(3)],
+                vec![LangValue::Int(4), LangValue::Int(5), LangValue::Int(6)],
+            ])
+        );
+        assert_eq!(
+            ev("2 2 $ 1 2 3"),
+            LangValue::Matrix(vec![
+                vec![LangValue::Int(1), LangValue::Int(2)],
+                vec![LangValue::Int(3), LangValue::Int(1)],
+            ])
+        );
+        assert_eq!(ev("0 $ 5"), ints(&[] as &[i64]));
+    }
+    #[test]
+    fn decode_base() {
+        assert_eq!(ev("2 #. 1 0 1"), LangValue::Int(5));
+        assert_eq!(ev("10 #. 2 3"), LangValue::Int(23));
+        assert_eq!(ev("1 #. 1 1 1"), LangValue::Int(3));
+    }
+    #[test]
+    fn bits_antibase() {
+        assert_eq!(ev("#: 5"), ints(&[1, 0, 1]));
+        assert_eq!(ev("#: 0"), ints(&[0]));
+        assert_eq!(ev("2 #. #: 9"), LangValue::Int(9)); // decode(antibase) idempoten
+    }
+
+    // ---- not & stringify & symbols ------------------------------------
+    #[test]
+    fn monadic_not() {
+        assert_eq!(ev("~ 0"), LangValue::Int(1));
+        assert_eq!(ev("~ 3"), LangValue::Int(0));
+        assert_eq!(ev("~' 1 0 1"), ints(&[0, 1, 0]));
+    }
+    #[test]
+    fn monadic_stringify() {
+        assert_eq!(ev("$ 42"), LangValue::Str("42".into()));
+        assert_eq!(
+            ev("$ 1 2"),
+            LangValue::List(vec![LangValue::Str("1".into()), LangValue::Str("2".into())])
+        );
+    }
+    #[test]
+    fn backtick_symbols() {
+        assert_eq!(ev("`abc"), LangValue::Str("abc".into()));
+        assert_eq!(ev("`a ~ \"a\""), LangValue::Bool(true));
+        assert_eq!(ev("`x , `y"), LangValue::List(vec![
+            LangValue::Str("x".into()),
+            LangValue::Str("y".into())
+        ]));
+    }
+
+    // ---- comparison coverage pada list/str -----------------------------
+    #[test]
+    fn comparisons_on_lists() {
+        assert_eq!(
+            ev("1 2 = 1 2"),
+            LangValue::List(vec![LangValue::Bool(true), LangValue::Bool(true)])
+        );
+        assert_eq!(
+            ev("1 2 < 3 1"),
+            LangValue::List(vec![LangValue::Bool(true), LangValue::Bool(false)])
+        );
+        assert_eq!(
+            ev("5 > 1 2 3"),
+            LangValue::List(vec![
+                LangValue::Bool(true),
+                LangValue::Bool(true),
+                LangValue::Bool(true)
+            ])
+        );
+    }
+    #[test]
+    fn comparisons_on_strings() {
+        assert_eq!(ev("\"abc\" < \"abd\""), LangValue::Bool(true));
+        assert_eq!(ev("\"a\" = \"a\""), LangValue::Bool(true));
+        assert_eq!(ev("\"b\" > \"a\""), LangValue::Bool(true));
+    }
+
+    // ---- each-left / each-right ----------------------------------------
+    #[test]
+    fn each_right_prims() {
+        assert_eq!(ev("10 +/: 1 2 3"), ints(&[11, 12, 13]));
+        assert_eq!(
+            ev("1 ,/: 2 3"),
+            LangValue::List(vec![ints(&[1, 2]), ints(&[1, 3])])
+        );
+    }
+    #[test]
+    fn each_left_prims() {
+        assert_eq!(
+            ev("10 20 +\\: 1 2 3"),
+            LangValue::List(vec![ints(&[11, 12, 13]), ints(&[21, 22, 23])])
+        );
+    }
+    #[test]
+    fn each_lr_with_lambda_bracket() {
+        assert_eq!(
+            ev("{x, y}\\:[1 2 3;10]"),
+            LangValue::List(vec![ints(&[1, 10]), ints(&[2, 10]), ints(&[3, 10])])
+        );
+        assert_eq!(
+            ev("{y, x}/:[10;1 2 3]"),
+            LangValue::List(vec![ints(&[1, 10]), ints(&[2, 10]), ints(&[3, 10])])
+        );
+    }
+
+    // ---- nested cond ---------------------------------------------------
+    #[test]
+    fn nested_conditional() {
+        assert_eq!(ev("$[1;$[0;2;3];4]"), LangValue::Int(3));
+        assert_eq!(ev("$[0;5;$[$[0;1;0];7;8]]"), LangValue::Int(8));
+        assert_eq!(
+            ev("n: 2\n$[n=1; 10; $[n=2; 20; 30]]"),
+            LangValue::Int(20)
+        );
+    }
+
+    // ---- over/scan dengan callable lain ---------------------------------
+    #[test]
+    fn over_scan_more_verbs() {
+        assert_eq!(ev("|/ 1 2 3 4"), LangValue::Int(4)); // max via fold kiri
+        assert_eq!(ev("&/ 3 1 2"), LangValue::Int(1)); // min
+        assert_eq!(
+            ev(",\\ 1 2 3"),
+            LangValue::List(vec![
+                LangValue::Int(1),
+                ints(&[1, 2]),
+                ints(&[1, 2, 3])
+            ])
+        ); // scan join -> daftar prefix
+        assert_eq!(ev("f: {x*x}\nf\\ 1 2 3"), LangValue::List(vec![
+            LangValue::Int(1), LangValue::Int(1), LangValue::Int(1)
+        ])); // scan lambda
+        assert_eq!(ev("m: {x*x}\nm/ 3 3"), LangValue::Int(9)); // over lambda
     }
 }
 

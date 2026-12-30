@@ -20,8 +20,11 @@
 //!   display style, di samping saat inline)
 //! - `\left( \right) \middle| \bigl \Bigl \biggr ...`
 //! - accent: `\hat \bar \dot \ddot \tilde \vec`
-//! - `\text \mathbb`
-//! - 150+ simbol (`\pi \sum \int \oplus \subseteq \Rightarrow ...`)
+//! - `\text \mathbb \mathcal \Bbb \boldsymbol`
+//! - `\boxed{..}` (kotak keliling via [`MathNode::Enclose`])
+//! - `\pmod{}` / `\bmod` (operator modulo)
+//! - 330+ simbol (`\pi \sum \int \oplus \subseteq \Rightarrow
+//!   \top \bot \oslash \boxplus \dashrightarrow ...`)
 
 use crate::node::{classify, MathNode, MatrixDelim, SymbolClass};
 
@@ -325,6 +328,193 @@ pub const KNOWN_COMMANDS: &[&str] = &[
     "rceil",
     "vert",
     "Vert",
+    // --- perintah baru v1.0.4 ---
+    "boxed",
+    "mathcal",
+    "Bbb",
+    "boldsymbol",
+    "bmod",
+    "pmod",
+    "lt",
+    "gt",
+    "dashrightarrow",
+    "dashleftarrow",
+    "longmapsto",
+    "Longrightarrow",
+    "Longleftarrow",
+    "Longleftrightarrow",
+    "Downarrow",
+    "Uparrow",
+    "Updownarrow",
+    "upuparrows",
+    "downdownarrows",
+    "leftleftarrows",
+    "rightrightarrows",
+    "Rrightarrow",
+    "Lleftarrow",
+    "twoheadrightarrow",
+    "twoheadleftarrow",
+    "looparrowright",
+    "looparrowleft",
+    "rightarrowtail",
+    "leftarrowtail",
+    "rightsquigarrow",
+    "leftrightsquigarrow",
+    "circlearrowright",
+    "circlearrowleft",
+    "curvearrowright",
+    "curvearrowleft",
+    "rightharpoonup",
+    "rightharpoondown",
+    "leftharpoonup",
+    "leftharpoondown",
+    "upharpoonright",
+    "restriction",
+    "upharpoonleft",
+    "downharpoonright",
+    "downharpoonleft",
+    "multimap",
+    "nrightarrow",
+    "nleftarrow",
+    "nRightarrow",
+    "nLeftarrow",
+    "nLeftrightarrow",
+    "nleftrightarrow",
+    "asymp",
+    "doteq",
+    "coloneqq",
+    "eqqcolon",
+    "subsetneq",
+    "supsetneq",
+    "nsubseteq",
+    "nsupseteq",
+    "lneq",
+    "gneq",
+    "lneqq",
+    "gneqq",
+    "leqslant",
+    "geqslant",
+    "lll",
+    "ggg",
+    "lesssim",
+    "gtrsim",
+    "lnsim",
+    "gnsim",
+    "Bumpeq",
+    "bumpeq",
+    "risingdotseq",
+    "fallingdotseq",
+    "between",
+    "pitchfork",
+    "smile",
+    "frown",
+    "triangleq",
+    "triangleleft",
+    "triangleright",
+    "blacktriangleleft",
+    "blacktriangleright",
+    "ncong",
+    "napprox",
+    "nsim",
+    "nparallel",
+    "nvdash",
+    "nvDash",
+    "vDash",
+    "Vdash",
+    "Vvdash",
+    "eqsim",
+    "approxeq",
+    "precsim",
+    "succsim",
+    "curlyeqprec",
+    "curlyeqsucc",
+    "lessgtr",
+    "gtrless",
+    "oslash",
+    "circledast",
+    "circleddash",
+    "boxplus",
+    "boxminus",
+    "boxtimes",
+    "boxdot",
+    "dotplus",
+    "barwedge",
+    "veebar",
+    "curlywedge",
+    "curlyvee",
+    "divideontimes",
+    "ltimes",
+    "rtimes",
+    "leftthreetimes",
+    "rightthreetimes",
+    "intercal",
+    "top",
+    "bot",
+    "bigvee",
+    "bigwedge",
+    "bigodot",
+    "biguplus",
+    "bigsqcup",
+    "iiiint",
+    "beth",
+    "gimel",
+    "daleth",
+    "mho",
+    "Finv",
+    "Game",
+    "complement",
+    "flat",
+    "natural",
+    "sharp",
+    "clubsuit",
+    "diamondsuit",
+    "heartsuit",
+    "spadesuit",
+    "checkmark",
+    "maltese",
+    "circledR",
+    "circledS",
+    "bigstar",
+    "blacktriangle",
+    "blacksquare",
+    "square",
+    "Box",
+    "lozenge",
+    "blacklozenge",
+    "bigtriangleup",
+    "bigtriangledown",
+    "vartriangle",
+    "triangledown",
+    "Angle",
+    "measuredangle",
+    "sphericalangle",
+    "diagup",
+    "diagdown",
+];
+
+/// Daftar environment yang dikenali [`Parser::parse_env`] (untuk saran
+/// nama environment di lapisan KaTeX).
+pub const KNOWN_ENVIRONMENTS: &[&str] = &[
+    "matrix",
+    "array",
+    "smallmatrix",
+    "matrix*",
+    "pmatrix",
+    "bmatrix",
+    "Bmatrix",
+    "vmatrix",
+    "Vmatrix",
+    "cases",
+    "align",
+    "align*",
+    "aligned",
+    "equation",
+    "equation*",
+    "gather",
+    "gather*",
+    "multline",
+    "multline*",
+    "split",
 ];
 
 /// Parse string LaTeX/KaTeX menjadi MathNode::Row.
@@ -685,9 +875,11 @@ impl Parser {
             "align" | "align*" | "aligned" | "equation" | "equation*" | "gather"
             | "gather*" | "multline" | "multline*" | "split" => None,
             other => {
+                // command = nama environment (dipakai lapisan KaTeX untuk
+                // saran "mungkin maksudmu: matrix?")
                 return Err(self.err_cmd(
                     format!("environment \\begin{{{other}}} belum didukung"),
-                    "begin",
+                    other,
                 ));
             }
         };
@@ -924,6 +1116,51 @@ impl Parser {
                 let arg = self.parse_arg()?;
                 Ok(map_blackboard(arg))
             }
+            "Bbb" => {
+                // alias klasik \Bbb == \mathbb
+                let arg = self.parse_arg()?;
+                Ok(map_blackboard(arg))
+            }
+            "mathcal" => {
+                // calligraphic: pemetaan huruf ke blok Mathematical Script
+                let arg = self.parse_arg()?;
+                Ok(map_script(arg))
+            }
+            "boldsymbol" => {
+                let arg = self.parse_arg()?;
+                Ok(font_node(arg, crate::node::MathVariant::Bold))
+            }
+            "boxed" => {
+                // kotak keliling — pakai node Enclose(Box) yang sudah ada
+                // (sama seperti \menclose notation="box" MathML)
+                let body = self.parse_arg()?;
+                Ok(MathNode::Enclose {
+                    body: Box::new(body),
+                    kind: crate::node::EncloseKind::Box,
+                })
+            }
+            "bmod" => {
+                // operator modulo biner tanpa tanda kurung: "a mod b"
+                Ok(word_row("mod"))
+            }
+            "pmod" => {
+                // "(mod n)" — modulo berkurung
+                let arg = self.parse_arg()?;
+                Ok(MathNode::Row(vec![
+                    MathNode::Symbol {
+                        ch: '(',
+                        class: SymbolClass::Open,
+                    },
+                    MathNode::Space(0.17),
+                    word_row("mod"),
+                    MathNode::Space(0.17),
+                    arg,
+                    MathNode::Symbol {
+                        ch: ')',
+                        class: SymbolClass::Close,
+                    },
+                ]))
+            }
             "begin" => {
                 let name = self.parse_env_name()?;
                 self.parse_env(&name)
@@ -1136,7 +1373,8 @@ impl Parser {
                 Ok(word_row(cmd))
             }
             // --- big ops (script jadi limits saat display style) ---
-            "sum" | "prod" | "coprod" | "bigcup" | "bigcap" | "bigoplus" | "bigotimes" => {
+            "sum" | "prod" | "coprod" | "bigcup" | "bigcap" | "bigoplus" | "bigotimes"
+            | "bigvee" | "bigwedge" | "bigodot" | "biguplus" | "bigsqcup" => {
                 let ch = symbol_map(cmd).unwrap_or('∑');
                 let base = MathNode::Symbol {
                     ch,
@@ -1387,7 +1625,81 @@ fn map_blackboard(node: MathNode) -> MathNode {
     }
 }
 
-/// Tabel simbol LaTeX -> Unicode (150+ entri).
+/// `\mathcal{A}` -> huruf script/calligraphic Unicode. Huruf dengan
+/// versi letterlike yang umum ada di font sistem (ℬ ℰ ℱ ℋ ℐ ℒ ℳ ℛ,
+/// ℯ ℊ ℴ, ℓ) memakai itu; lainnya blok Mathematical Script U+1D49C+.
+fn map_script(node: MathNode) -> MathNode {
+    fn map_char(ch: char) -> Option<char> {
+        Some(match ch {
+            'A' => '\u{1D49C}',
+            'B' => '\u{212C}',
+            'C' => '\u{1D49E}',
+            'D' => '\u{1D49F}',
+            'E' => '\u{2130}',
+            'F' => '\u{2131}',
+            'G' => '\u{1D4A2}',
+            'H' => '\u{210B}',
+            'I' => '\u{2110}',
+            'J' => '\u{1D4A5}',
+            'K' => '\u{1D4A6}',
+            'L' => '\u{2112}',
+            'M' => '\u{2133}',
+            'N' => '\u{1D4A9}',
+            'O' => '\u{1D4AA}',
+            'P' => '\u{1D4AB}',
+            'Q' => '\u{1D4AC}',
+            'R' => '\u{211B}',
+            'S' => '\u{1D4AE}',
+            'T' => '\u{1D4AF}',
+            'U' => '\u{1D4B0}',
+            'V' => '\u{1D4B1}',
+            'W' => '\u{1D4B2}',
+            'X' => '\u{1D4B3}',
+            'Y' => '\u{1D4B4}',
+            'Z' => '\u{1D4B5}',
+            'a' => '\u{1D4B6}',
+            'b' => '\u{1D4B7}',
+            'c' => '\u{1D4B8}',
+            'd' => '\u{1D4B9}',
+            'e' => '\u{212F}',
+            'f' => '\u{1D4BB}',
+            'g' => '\u{210A}',
+            'h' => '\u{210E}',
+            'i' => '\u{1D4BE}',
+            'j' => '\u{1D4BF}',
+            'k' => '\u{1D4C0}',
+            'l' => '\u{2113}',
+            'm' => '\u{1D4C2}',
+            'n' => '\u{1D4C3}',
+            'o' => '\u{2134}',
+            'p' => '\u{1D4C5}',
+            'q' => '\u{1D4C6}',
+            'r' => '\u{1D4C7}',
+            's' => '\u{1D4C8}',
+            't' => '\u{1D4C9}',
+            'u' => '\u{1D4CA}',
+            'v' => '\u{1D4CB}',
+            'w' => '\u{1D4CC}',
+            'x' => '\u{1D4CD}',
+            'y' => '\u{1D4CE}',
+            'z' => '\u{1D4CF}',
+            _ => return None,
+        })
+    }
+    match node {
+        MathNode::Symbol { ch, class } => match map_char(ch) {
+            Some(m) => MathNode::Symbol {
+                ch: m,
+                class: SymbolClass::Letter,
+            },
+            None => MathNode::Symbol { ch, class },
+        },
+        MathNode::Row(items) => MathNode::Row(items.into_iter().map(map_script).collect()),
+        other => other,
+    }
+}
+
+/// Tabel simbol LaTeX -> Unicode (330+ entri).
 fn symbol_map(cmd: &str) -> Option<char> {
     let ch = match cmd {
         // --- greek lowercase ---
@@ -1551,6 +1863,173 @@ fn symbol_map(cmd: &str) -> Option<char> {
         "cdots" => '⋯',
         "vdots" => '⋮',
         "ddots" => '⋱',
+        // --- perintah simbol baru v1.0.4 ---
+        // perintah yang tadinya terdaftar di KNOWN_COMMANDS tapi belum
+        // punya pemetaan (error "belum didukung") — kini dipetakan:
+        "nleqslant" => '⪇',
+        "ngeqslant" => '⪈',
+        "lhd" => '◁',
+        "rhd" => '▷',
+        "AA" => 'Å',
+        "copyright" => '©',
+        // --- panah tambahan ---
+        "dashrightarrow" => '⇢',
+        "dashleftarrow" => '⇠',
+        "longmapsto" => '⟼',
+        "Longrightarrow" => '⟹',
+        "Longleftarrow" => '⟸',
+        "Longleftrightarrow" => '⟺',
+        "Downarrow" => '⇓',
+        "Uparrow" => '⇑',
+        "Updownarrow" => '⇕',
+        "upuparrows" => '⇈',
+        "downdownarrows" => '⇊',
+        "leftleftarrows" => '⇇',
+        "rightrightarrows" => '⇉',
+        "Rrightarrow" => '⇛',
+        "Lleftarrow" => '⇚',
+        "twoheadrightarrow" => '↠',
+        "twoheadleftarrow" => '↞',
+        "looparrowright" => '↬',
+        "looparrowleft" => '↫',
+        "rightarrowtail" => '↣',
+        "leftarrowtail" => '↢',
+        "rightsquigarrow" => '⇝',
+        "leftrightsquigarrow" => '↭',
+        "circlearrowright" => '↻',
+        "circlearrowleft" => '↺',
+        "curvearrowright" => '↷',
+        "curvearrowleft" => '↶',
+        "rightharpoonup" => '⇀',
+        "rightharpoondown" => '⇁',
+        "leftharpoonup" => '↼',
+        "leftharpoondown" => '↽',
+        "upharpoonright" | "restriction" => '↾',
+        "upharpoonleft" => '↿',
+        "downharpoonright" => '⇂',
+        "downharpoonleft" => '⇃',
+        "multimap" => '⊸',
+        "nrightarrow" => '↛',
+        "nleftarrow" => '↚',
+        "nRightarrow" => '⇏',
+        "nLeftarrow" => '⇍',
+        "nLeftrightarrow" => '⇎',
+        "nleftrightarrow" => '↮',
+        // --- relasi tambahan ---
+        "asymp" => '≍',
+        "doteq" => '≐',
+        "coloneqq" => '≔',
+        "eqqcolon" => '≕',
+        "subsetneq" => '⊊',
+        "supsetneq" => '⊋',
+        "nsubseteq" => '⊈',
+        "nsupseteq" => '⊉',
+        "lneq" => '⪇',
+        "gneq" => '⪈',
+        "lneqq" => '⪋',
+        "gneqq" => '⪌',
+        "leqslant" => '⩽',
+        "geqslant" => '⩾',
+        "lll" => '⋘',
+        "ggg" => '⋙',
+        "lesssim" => '≲',
+        "gtrsim" => '≳',
+        "lnsim" => '⋦',
+        "gnsim" => '⋧',
+        "Bumpeq" => '≎',
+        "bumpeq" => '≏',
+        "risingdotseq" => '≓',
+        "fallingdotseq" => '≒',
+        "between" => '≬',
+        "pitchfork" => '⋔',
+        "smile" => '⌣',
+        "frown" => '⌢',
+        "triangleq" => '≜',
+        "triangleleft" => '◁',
+        "triangleright" => '▷',
+        "blacktriangleleft" => '◀',
+        "blacktriangleright" => '▶',
+        "ncong" => '≇',
+        "napprox" => '≉',
+        "nsim" => '≁',
+        "nparallel" => '∦',
+        "nvdash" => '⊬',
+        "nvDash" => '⊭',
+        "vDash" => '⊨',
+        "Vdash" => '⊩',
+        "Vvdash" => '⊪',
+        "eqsim" => '≂',
+        "approxeq" => '≊',
+        "precsim" => '≾',
+        "succsim" => '⋩',
+        "curlyeqprec" => '⋞',
+        "curlyeqsucc" => '⋟',
+        "lessgtr" => '≶',
+        "gtrless" => '≷',
+        "lt" => '<',
+        "gt" => '>',
+        // --- operator biner & operasi himpunan tambahan ---
+        "oslash" => '⊘',
+        "circledast" => '⊛',
+        "circleddash" => '⊝',
+        "boxplus" => '⊞',
+        "boxminus" => '⊟',
+        "boxtimes" => '⊠',
+        "boxdot" => '⊡',
+        "dotplus" => '∔',
+        "barwedge" => '⊼',
+        "veebar" => '⊻',
+        "curlywedge" => '⋏',
+        "curlyvee" => '⋎',
+        "divideontimes" => '⋇',
+        "ltimes" => '⋉',
+        "rtimes" => '⋊',
+        "leftthreetimes" => '⋋',
+        "rightthreetimes" => '⋌',
+        "intercal" => '⊺',
+        // --- logika tambahan ---
+        "top" => '⊤',
+        "bot" => '⊥',
+        // --- big ops & integral tambahan ---
+        "bigvee" => '⋁',
+        "bigwedge" => '⋀',
+        "bigodot" => '⨀',
+        "biguplus" => '⨄',
+        "bigsqcup" => '⨆',
+        "iiiint" => '⨌',
+        // --- huruf khusus & lainnya ---
+        "beth" => 'ℶ',
+        "gimel" => 'ℷ',
+        "daleth" => 'ℸ',
+        "mho" => '℧',
+        "Finv" => 'Ⅎ',
+        "Game" => '⅁',
+        "complement" => '∁',
+        "flat" => '♭',
+        "natural" => '♮',
+        "sharp" => '♯',
+        "clubsuit" => '♣',
+        "diamondsuit" => '♦',
+        "heartsuit" => '♥',
+        "spadesuit" => '♠',
+        "checkmark" => '✓',
+        "maltese" => '✠',
+        "circledR" => 'Ⓡ',
+        "circledS" => 'Ⓢ',
+        "bigstar" => '★',
+        "blacktriangle" => '▲',
+        "blacksquare" => '■',
+        "square" | "Box" => '□',
+        "lozenge" => '◊',
+        "blacklozenge" => '⧫',
+        "bigtriangleup" => '△',
+        "bigtriangledown" | "triangledown" => '▽',
+        "vartriangle" => '▵',
+        "Angle" => '⦜',
+        "measuredangle" => '∡',
+        "sphericalangle" => '∢',
+        "diagup" => '╱',
+        "diagdown" => '╲',
         // --- delimiter berdasar nama (untuk \bigl \middle dll.) ---
         "langle" => '〈',
         "rangle" => '〉',
@@ -2709,6 +3188,496 @@ mod tests {
                 other => panic!("harus Sub, dapat {other:?}"),
             },
             _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Simbol baru v1.0.4
+    // ------------------------------------------------------------------
+
+    /// Semua nama simbol baru — masing-masing harus parse jadi Symbol.
+    const NEW_SYMBOLS: &[&str] = &[
+        // panah
+        "dashrightarrow",
+        "dashleftarrow",
+        "longmapsto",
+        "Longrightarrow",
+        "Longleftarrow",
+        "Longleftrightarrow",
+        "Downarrow",
+        "Uparrow",
+        "Updownarrow",
+        "upuparrows",
+        "downdownarrows",
+        "leftleftarrows",
+        "rightrightarrows",
+        "Rrightarrow",
+        "Lleftarrow",
+        "twoheadrightarrow",
+        "twoheadleftarrow",
+        "looparrowright",
+        "looparrowleft",
+        "rightarrowtail",
+        "leftarrowtail",
+        "rightsquigarrow",
+        "leftrightsquigarrow",
+        "circlearrowright",
+        "circlearrowleft",
+        "curvearrowright",
+        "curvearrowleft",
+        "rightharpoonup",
+        "rightharpoondown",
+        "leftharpoonup",
+        "leftharpoondown",
+        "upharpoonright",
+        "restriction",
+        "upharpoonleft",
+        "downharpoonright",
+        "downharpoonleft",
+        "multimap",
+        "nrightarrow",
+        "nleftarrow",
+        "nRightarrow",
+        "nLeftarrow",
+        "nLeftrightarrow",
+        "nleftrightarrow",
+        // relasi
+        "asymp",
+        "doteq",
+        "coloneqq",
+        "eqqcolon",
+        "subsetneq",
+        "supsetneq",
+        "nsubseteq",
+        "nsupseteq",
+        "lneq",
+        "gneq",
+        "lneqq",
+        "gneqq",
+        "leqslant",
+        "geqslant",
+        "nleqslant",
+        "ngeqslant",
+        "lll",
+        "ggg",
+        "lesssim",
+        "gtrsim",
+        "lnsim",
+        "gnsim",
+        "Bumpeq",
+        "bumpeq",
+        "risingdotseq",
+        "fallingdotseq",
+        "between",
+        "pitchfork",
+        "smile",
+        "frown",
+        "triangleq",
+        "triangleleft",
+        "triangleright",
+        "lhd",
+        "rhd",
+        "blacktriangleleft",
+        "blacktriangleright",
+        "ncong",
+        "napprox",
+        "nsim",
+        "nparallel",
+        "nvdash",
+        "nvDash",
+        "vDash",
+        "Vdash",
+        "Vvdash",
+        "eqsim",
+        "approxeq",
+        "precsim",
+        "succsim",
+        "curlyeqprec",
+        "curlyeqsucc",
+        "lessgtr",
+        "gtrless",
+        "lt",
+        "gt",
+        // operator biner
+        "oslash",
+        "circledast",
+        "circleddash",
+        "boxplus",
+        "boxminus",
+        "boxtimes",
+        "boxdot",
+        "dotplus",
+        "barwedge",
+        "veebar",
+        "curlywedge",
+        "curlyvee",
+        "divideontimes",
+        "ltimes",
+        "rtimes",
+        "leftthreetimes",
+        "rightthreetimes",
+        "intercal",
+        // logika
+        "top",
+        "bot",
+        // big ops & integral
+        "bigvee",
+        "bigwedge",
+        "bigodot",
+        "biguplus",
+        "bigsqcup",
+        "iiiint",
+        // huruf khusus & lainnya
+        "beth",
+        "gimel",
+        "daleth",
+        "mho",
+        "Finv",
+        "Game",
+        "complement",
+        "AA",
+        "copyright",
+        "flat",
+        "natural",
+        "sharp",
+        "clubsuit",
+        "diamondsuit",
+        "heartsuit",
+        "spadesuit",
+        "checkmark",
+        "maltese",
+        "circledR",
+        "circledS",
+        "bigstar",
+        "blacktriangle",
+        "blacksquare",
+        "square",
+        "Box",
+        "lozenge",
+        "blacklozenge",
+        "bigtriangleup",
+        "bigtriangledown",
+        "triangledown",
+        "vartriangle",
+        "Angle",
+        "measuredangle",
+        "sphericalangle",
+        "diagup",
+        "diagdown",
+    ];
+
+    #[test]
+    fn new_symbols_parse_and_map() {
+        for name in NEW_SYMBOLS {
+            let src = format!("\\{name}");
+            let n = parse(&src).unwrap_or_else(|e| panic!("\\{name} gagal parse: {e}"));
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Symbol { .. } => {}
+                    other => panic!("\\{name} -> {other:?}"),
+                },
+                _ => panic!("\\{name} harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn new_symbols_map_to_expected_chars() {
+        let cases: &[(&str, char)] = &[
+            (r"\dashrightarrow", '⇢'),
+            (r"\dashleftarrow", '⇠'),
+            (r"\Longrightarrow", '⟹'),
+            (r"\longmapsto", '⟼'),
+            (r"\Downarrow", '⇓'),
+            (r"\twoheadrightarrow", '↠'),
+            (r"\rightsquigarrow", '⇝'),
+            (r"\leftharpoonup", '↼'),
+            (r"\rightharpoondown", '⇁'),
+            (r"\upharpoonright", '↾'),
+            (r"\restriction", '↾'),
+            (r"\downharpoonleft", '⇃'),
+            (r"\multimap", '⊸'),
+            (r"\nrightarrow", '↛'),
+            (r"\nRightarrow", '⇏'),
+            (r"\nleftrightarrow", '↮'),
+            (r"\asymp", '≍'),
+            (r"\doteq", '≐'),
+            (r"\coloneqq", '≔'),
+            (r"\eqqcolon", '≕'),
+            (r"\subsetneq", '⊊'),
+            (r"\nsubseteq", '⊈'),
+            (r"\leqslant", '⩽'),
+            (r"\lneq", '⪇'),
+            (r"\nleqslant", '⪇'),
+            (r"\lneqq", '⪋'),
+            (r"\lll", '⋘'),
+            (r"\lesssim", '≲'),
+            (r"\gnsim", '⋧'),
+            (r"\Bumpeq", '≎'),
+            (r"\risingdotseq", '≓'),
+            (r"\between", '≬'),
+            (r"\pitchfork", '⋔'),
+            (r"\triangleq", '≜'),
+            (r"\triangleleft", '◁'),
+            (r"\lhd", '◁'),
+            (r"\rhd", '▷'),
+            (r"\blacktriangleleft", '◀'),
+            (r"\blacktriangleright", '▶'),
+            (r"\ncong", '≇'),
+            (r"\napprox", '≉'),
+            (r"\nsim", '≁'),
+            (r"\nparallel", '∦'),
+            (r"\nvdash", '⊬'),
+            (r"\nvDash", '⊭'),
+            (r"\vDash", '⊨'),
+            (r"\Vdash", '⊩'),
+            (r"\Vvdash", '⊪'),
+            (r"\eqsim", '≂'),
+            (r"\approxeq", '≊'),
+            (r"\precsim", '≾'),
+            (r"\succsim", '⋩'),
+            (r"\curlyeqprec", '⋞'),
+            (r"\curlyeqsucc", '⋟'),
+            (r"\lessgtr", '≶'),
+            (r"\lt", '<'),
+            (r"\gt", '>'),
+            (r"\oslash", '⊘'),
+            (r"\circledast", '⊛'),
+            (r"\circleddash", '⊝'),
+            (r"\boxplus", '⊞'),
+            (r"\boxminus", '⊟'),
+            (r"\boxtimes", '⊠'),
+            (r"\boxdot", '⊡'),
+            (r"\dotplus", '∔'),
+            (r"\barwedge", '⊼'),
+            (r"\veebar", '⊻'),
+            (r"\curlywedge", '⋏'),
+            (r"\curlyvee", '⋎'),
+            (r"\divideontimes", '⋇'),
+            (r"\ltimes", '⋉'),
+            (r"\rtimes", '⋊'),
+            (r"\leftthreetimes", '⋋'),
+            (r"\rightthreetimes", '⋌'),
+            (r"\intercal", '⊺'),
+            (r"\top", '⊤'),
+            (r"\bot", '⊥'),
+            (r"\bigvee", '⋁'),
+            (r"\bigwedge", '⋀'),
+            (r"\bigodot", '⨀'),
+            (r"\biguplus", '⨄'),
+            (r"\bigsqcup", '⨆'),
+            (r"\iiiint", '⨌'),
+            (r"\beth", 'ℶ'),
+            (r"\gimel", 'ℷ'),
+            (r"\daleth", 'ℸ'),
+            (r"\mho", '℧'),
+            (r"\Finv", 'Ⅎ'),
+            (r"\Game", '⅁'),
+            (r"\complement", '∁'),
+            (r"\AA", 'Å'),
+            (r"\copyright", '©'),
+            (r"\flat", '♭'),
+            (r"\natural", '♮'),
+            (r"\sharp", '♯'),
+            (r"\clubsuit", '♣'),
+            (r"\diamondsuit", '♦'),
+            (r"\heartsuit", '♥'),
+            (r"\spadesuit", '♠'),
+            (r"\checkmark", '✓'),
+            (r"\maltese", '✠'),
+            (r"\circledR", 'Ⓡ'),
+            (r"\circledS", 'Ⓢ'),
+            (r"\bigstar", '★'),
+            (r"\blacktriangle", '▲'),
+            (r"\blacksquare", '■'),
+            (r"\square", '□'),
+            (r"\Box", '□'),
+            (r"\lozenge", '◊'),
+            (r"\blacklozenge", '⧫'),
+            (r"\bigtriangleup", '△'),
+            (r"\bigtriangledown", '▽'),
+            (r"\vartriangle", '▵'),
+            (r"\Angle", '⦜'),
+            (r"\measuredangle", '∡'),
+            (r"\sphericalangle", '∢'),
+            (r"\diagup", '╱'),
+            (r"\diagdown", '╲'),
+        ];
+        for (src, want) in cases {
+            let n = parse(src).expect(src);
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Symbol { ch, .. } => assert_eq!(ch, want, "simbol {src}"),
+                    other => panic!("{src} -> {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Perintah struktural baru v1.0.4
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn boxed_maps_to_enclose() {
+        let n = parse(r"\boxed{E = mc^2}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Enclose { body, kind } => {
+                    assert_eq!(*kind, crate::node::EncloseKind::Box);
+                    assert!(
+                        matches!(**body, MathNode::Row(ref r)
+                            if matches!(r[0], MathNode::Symbol { ch: 'E', .. }))
+                    );
+                }
+                other => panic!("harus Enclose, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn bmod_pmod_parse() {
+        // \bmod -> kata "mod" upright
+        let n = parse(r"a \bmod b").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[1] {
+                MathNode::Row(letters) => {
+                    assert!(matches!(letters[0], MathNode::Symbol { ch: 'm', class: Other, .. }));
+                    assert_eq!(letters.len(), 3);
+                }
+                other => panic!("\\bmod -> {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // \pmod{n} -> ( mod n )
+        let n2 = parse(r"a \pmod{n}").unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[1] {
+                MathNode::Row(inner) => {
+                    assert!(
+                        matches!(inner[0], MathNode::Symbol { ch: '(', class: Open })
+                    );
+                    assert!(
+                        matches!(inner[2], MathNode::Row(ref m) if m.len() == 3),
+                        "kata mod = 3 huruf"
+                    );
+                    assert!(matches!(inner[4], MathNode::Row(ref r)
+                        if matches!(r[0], MathNode::Symbol { ch: 'n', .. })));
+                    assert!(matches!(inner[5], MathNode::Symbol { ch: ')', class: Close }));
+                }
+                other => panic!("\\pmod -> {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mathcal_maps_script_letters() {
+        // huruf dengan versi letterlike
+        let n = parse(r"\mathcal{L}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => assert_eq!(
+                    inner[0],
+                    MathNode::Symbol {
+                        ch: '\u{2112}',
+                        class: Letter
+                    }
+                ),
+                other => panic!("harus Row, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // huruf blok Mathematical Script
+        let n2 = parse(r"\mathcal{A}").unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => assert_eq!(
+                    inner[0],
+                    MathNode::Symbol {
+                        ch: '\u{1D49C}',
+                        class: Letter
+                    }
+                ),
+                other => panic!("harus Row, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn bbb_alias_and_boldsymbol() {
+        // \Bbb == \mathbb
+        let n = parse(r"\Bbb{R}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => assert!(
+                    matches!(inner[0], MathNode::Symbol { ch: 'ℝ', class: Letter })
+                ),
+                other => panic!("harus Row, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // \boldsymbol -> Font(Bold)
+        let n2 = parse(r"\boldsymbol{v}").unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Font {
+                    variant: crate::node::MathVariant::Bold,
+                    ..
+                } => {}
+                other => panic!("harus Font(Bold), dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn new_bigops_take_limits() {
+        for src in [
+            r"\bigvee_{i=1}^{n}",
+            r"\bigwedge_{i}",
+            r"\bigodot_{i}^{n}",
+            r"\biguplus_{i}",
+            r"\bigsqcup_{i}",
+        ] {
+            let n = parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Limits { base, .. } => match &**base {
+                        MathNode::Symbol { .. } => {}
+                        other => panic!("{src} base -> {other:?}"),
+                    },
+                    other => panic!("{src} -> {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn new_symbols_layout_smoke() {
+        // pipeline penuh: parse -> layout (font builtin) — glyph > 0
+        let font = crate::glyphfont::MathFont::builtin_only();
+        for tex_src in [
+            r"\top \bot \therefore \because",
+            r"\bigvee_{i=1}^{n} \bigwedge_{j} a_j",
+            r"\dashrightarrow \looparrowright \multimap \leftrightsquigarrow",
+            r"\boxed{x^2 + y^2}",
+            r"a \pmod{n} = a \bmod m",
+            r"\mathcal{P}(X) \cap \mathcal{L}",
+            r"\leqslant \subsetneq \varnothing \blacklozenge \bigstar",
+            r"f(x) \coloneqq \int_0^x \cos t \, dt \pmod{\pi}",
+        ] {
+            let node = parse(tex_src).unwrap();
+            let layout = crate::layout::layout(&node, &font, crate::DEFAULT_FONT_SIZE);
+            assert!(layout.width > 0.0, "layout kosong untuk {tex_src}");
+            assert!(
+                layout.glyph_count() > 0,
+                "glyph kosong untuk {tex_src}"
+            );
         }
     }
 }

@@ -10,12 +10,14 @@
 //!   switch), `scalar(@a)`, `join`, `split` (separator literal), `sort
 //!   { $a <=> $b } @a`, `reverse`, `map { ... }`, `grep { ... }` (dengan
 //!   `$_`).
+//! - Ternary `cond ? a : b`, string `substr`/`index`, `defined` — konteks
+//!   skalar/list untuk `sort`/`reverse` sudah tertangani.
 //! - Sub: `sub add { my ($x, $y) = @_; return $x + $y; }` + rekursi,
 //!   `@_`, return implisit (nilai ekspresi terakhir).
 //! - Kontrol: `if/elsif/else`, `unless`, `while/until`, `for` C-style,
 //!   `foreach my $v (@a) {}`, `last/next`, blok `{ }`.
-//! - Builtin: `sqrt abs int sprintf length lc uc join split push pop
-//!   shift unshift scalar sort reverse map grep print printf`.
+//! - Builtin: `sqrt abs int sprintf length lc uc substr index defined join
+//!   split push pop shift unshift scalar sort reverse map grep print printf`.
 //!   `rand` sengaja tidak ada (deterministik).
 //! - `use strict;` / `use warnings;` diterima dan diabaikan (perilaku
 //!   strict sudah selalu aktif).
@@ -325,6 +327,9 @@ enum Expr {
     Bin(BinOp, Box<Expr>, Box<Expr>, usize),
     Neg(Box<Expr>, usize),
     Not(Box<Expr>, usize),
+    /// Ternary `cond ? a : b` (binder lebih rendah dari `||`, lebih tinggi
+    /// dari assignment; kanan-asosiatif).
+    Ternary(Box<Expr>, Box<Expr>, Box<Expr>, usize),
     PreInc(Box<Expr>, bool, usize), // plus = true (++) / false (--)
     PostInc(Box<Expr>, bool, usize),
     Assign(Target, AssignOp, Box<Expr>, usize),
@@ -346,6 +351,7 @@ impl Expr {
             | Expr::Bin(_, _, _, l)
             | Expr::Neg(_, l)
             | Expr::Not(_, l)
+            | Expr::Ternary(_, _, _, l)
             | Expr::PreInc(_, _, l)
             | Expr::PostInc(_, _, l)
             | Expr::Assign(_, _, _, l) => *l,
@@ -896,6 +902,15 @@ impl Parser {
             };
             let rhs = self.parse_and()?;
             lhs = Expr::Bin(op, Box::new(lhs), Box::new(rhs), line);
+        }
+        // ternary `?:` — lebih rendah dari `||`, lebih tinggi dari assignment
+        if self.at_sym("?") {
+            let line = self.line();
+            self.pos += 1;
+            let mid = self.parse_or()?;
+            self.expect_sym(":", "setelah '?' (ternary)")?;
+            let els = self.parse_or()?;
+            lhs = Expr::Ternary(Box::new(lhs), Box::new(mid), Box::new(els), line);
         }
         self.parse_assign_tail(lhs)
     }
@@ -1474,6 +1489,14 @@ impl Interp {
             Expr::Not(inner, _) => {
                 let v = self.eval(inner)?;
                 Ok(Value::Num(Num::I(if self.truthy(&v) { 0 } else { 1 })))
+            }
+            Expr::Ternary(cond, mid, els, _) => {
+                let c = self.eval(cond)?;
+                if self.truthy(&c) {
+                    self.eval(mid)
+                } else {
+                    self.eval(els)
+                }
             }
             Expr::PreInc(target, plus, _) => {
                 let t = self.expr_to_target_rt(target)?;
@@ -2252,6 +2275,67 @@ impl Interp {
             "uc" => {
                 let v = self.single_arg(args, line)?;
                 Ok(Value::Str(self.to_str(&v).to_uppercase()))
+            }
+            "substr" => {
+                // substr(s, offset[, len]) — per karakter; offset negatif
+                // dihitung dari akhir; di luar jangkauan -> undef (gaya Perl)
+                let mut vals = self.eval_args_flat(args, line)?;
+                if vals.len() < 2 || vals.len() > 3 {
+                    return Err(self.err("substr butuh (string, offset[, panjang])", line));
+                }
+                let s: Vec<char> = self.to_str(&vals.remove(0)).chars().collect();
+                let off = self.to_int(&vals.remove(0), line)?;
+                let n = s.len() as i64;
+                let start = if off < 0 { n + off } else { off };
+                if start < 0 || start > n {
+                    return Ok(Value::Undef);
+                }
+                let start = start as usize;
+                let end = match vals.first() {
+                    None => n as usize,
+                    Some(v) => {
+                        let len = self.to_int(v, line)?;
+                        // len negatif: buang sebanyak itu dari akhir string
+                        let end = if len < 0 {
+                            (n + len).max(start as i64)
+                        } else {
+                            start as i64 + len
+                        };
+                        end.min(n).max(start as i64) as usize
+                    }
+                };
+                Ok(Value::Str(s[start..end].iter().collect()))
+            }
+            "index" => {
+                // index(haystack, needle[, pos]) — posisi kemunculan pertama,
+                // -1 bila tidak ketemu; posisi negatif diperlakukan 0
+                let mut vals = self.eval_args_flat(args, line)?;
+                if vals.len() < 2 || vals.len() > 3 {
+                    return Err(self.err("index butuh (string, substring[, posisi])", line));
+                }
+                let hay: Vec<char> = self.to_str(&vals.remove(0)).chars().collect();
+                let needle: Vec<char> = self.to_str(&vals.remove(0)).chars().collect();
+                let start = match vals.first() {
+                    Some(v) => self.to_int(v, line)?.max(0) as usize,
+                    None => 0,
+                };
+                let mut found = -1i64;
+                if start <= hay.len() && needle.len() <= hay.len() {
+                    for i in start..=(hay.len() - needle.len()) {
+                        if hay[i..i + needle.len()] == needle[..] {
+                            found = i as i64;
+                            break;
+                        }
+                    }
+                }
+                Ok(Value::Num(Num::I(found)))
+            }
+            "defined" => {
+                if args.len() != 1 {
+                    return Err(self.err("defined butuh 1 argumen", line));
+                }
+                let v = self.eval(&args[0])?;
+                Ok(Value::Num(Num::I(if matches!(v, Value::Undef) { 0 } else { 1 })))
             }
             "join" => {
                 let mut vals = self.eval_args_flat(args, line)?;
@@ -3360,5 +3444,78 @@ $count"#;
         // user sub menang atas nama builtin yang sama
         let src = "sub helper { 99; } helper()";
         assert_eq!(v(src), LangValue::Int(99));
+    }
+
+    // ---- ternary ?: ----
+
+    #[test]
+    fn ternary_operator() {
+        assert_eq!(v("1 ? \"ya\" : \"tidak\""), LangValue::Str("ya".into()));
+        assert_eq!(v("0 ? 1 : 2"), LangValue::Int(2));
+        assert_eq!(
+            v("my $x = 5; $x > 3 ? \"besar\" : \"kecil\""),
+            LangValue::Str("besar".into())
+        );
+        // kanan-asosiatif: else berisi ternary lain
+        assert_eq!(v("0 ? 1 : 0 ? 2 : 3"), LangValue::Int(3));
+        assert_eq!(v("0 ? 1 : 1 ? 2 : 3"), LangValue::Int(2));
+        // kondisi di level `||`
+        assert_eq!(v("0 || 1 ? \"a\" : \"b\""), LangValue::Str("a".into()));
+        assert_eq!(v("0 && 1 ? \"a\" : \"b\""), LangValue::Str("b".into()));
+        // assignment ke hasil ternary
+        assert_eq!(v("my $r = 1 ? 10 : 20; $r"), LangValue::Int(10));
+        assert_eq!(
+            v("my $n = 7; my $s = $n % 2 == 0 ? \"genap\" : \"ganjil\"; $s"),
+            LangValue::Str("ganjil".into())
+        );
+    }
+
+    #[test]
+    fn substr_offsets() {
+        assert_eq!(s("substr(\"hello world\", 6)"), "world");
+        assert_eq!(s("substr(\"hello world\", 0, 5)"), "hello");
+        assert_eq!(s("substr(\"hello\", -3)"), "llo");
+        assert_eq!(s("substr(\"hello\", 1, 3)"), "ell");
+        // len negatif: buang karakter dari akhir
+        assert_eq!(s("substr(\"hello\", 0, -2)"), "hel");
+        // di luar jangkauan -> undef
+        assert_eq!(v("substr(\"hi\", 5)"), LangValue::Unit);
+        assert_eq!(v("substr(\"hi\", -5)"), LangValue::Unit);
+        assert_eq!(s("substr(\"abc\", 1, 99)"), "bc");
+        // per karakter (bukan byte): h-á-é-l-o -> [1..3) = áé
+        assert_eq!(s("substr(\"háélo\", 1, 2)"), "áé");
+    }
+
+    #[test]
+    fn index_positions() {
+        assert_eq!(v("index(\"hello world\", \"world\")"), LangValue::Int(6));
+        assert_eq!(v("index(\"hello\", \"ll\")"), LangValue::Int(2));
+        assert_eq!(v("index(\"hello\", \"z\")"), LangValue::Int(-1));
+        assert_eq!(v("index(\"a-b-a\", \"a\", 1)"), LangValue::Int(4));
+        assert_eq!(v("index(\"hello\", \"l\", 4)"), LangValue::Int(-1));
+        assert_eq!(v("index(\"abc\", \"\")"), LangValue::Int(0));
+        // per karakter (bukan byte)
+        assert_eq!(v("index(\"háélo\", \"é\")"), LangValue::Int(2));
+    }
+
+    #[test]
+    fn defined_checks() {
+        assert_eq!(v("my $x = 5; defined($x)"), LangValue::Int(1));
+        assert_eq!(v("my $x; defined($x)"), LangValue::Int(0));
+        assert_eq!(v("defined(\"abc\")"), LangValue::Int(1));
+        assert_eq!(v("defined(0)"), LangValue::Int(1));
+        // named-unary tanpa kurung
+        assert_eq!(v("my $x = 3; defined $x"), LangValue::Int(1));
+    }
+
+    #[test]
+    fn ternary_in_sub_and_context() {
+        let src = r#"
+sub classify {
+  my ($n) = @_;
+  return $n < 0 ? "neg" : $n == 0 ? "nol" : "pos";
+}
+join(",", classify(-3), classify(0), classify(9))"#;
+        assert_eq!(s(src), "neg,nol,pos");
     }
 }

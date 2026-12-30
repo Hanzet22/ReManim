@@ -56,3 +56,12 @@ export declare function perlEval(source:string):string;
 /** v1.0.3 — introspeksi bytecode K (kompiler + disassembler kvm) */
 export declare function kvmDisassemble(source:string):string;
 export declare function kvmOpCount(source:string):number;
+
+/** v1.0.4 — konverter LaTeX <-> MathML (remanim-math, native).
+ * Error parse -> Error. */
+export declare function latexToMathml(tex:string):string;
+export declare function mathmlToLatex(mathml:string):string;
+
+/** v1.0.4 — validasi gaya-KaTeX: resolve tanpa error, else Error dengan
+ * kind/posisi + saran Levenshtein. */
+export declare function validateKatex(src:string):void;

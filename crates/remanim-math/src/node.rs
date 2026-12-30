@@ -126,6 +126,12 @@ pub enum MathNode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MathVariant {
     /// Matematika biasa (default): huruf italic.
+    ///
+    /// Dipakai parser MathML sebagai **marker transparan** untuk
+    /// `<munder>`: layout [`MathNode::Limits`] dengan base
+    /// `Font { variant: Math }` menempatkan script SELALU di bawah
+    /// (MathML munder tidak degrade ke samping di text style), dan
+    /// wrapper ini tidak mengubah varian/konteks apa pun.
     Math,
     /// `\mathrm` / `\operatorname` — semua upright.
     Normal,
@@ -135,6 +141,9 @@ pub enum MathVariant {
     Italic,
     /// `\mathsf` — upright (approximasi: tanpa font sans terpisah).
     Sans,
+    /// Style skrip (`<mstyle scriptlevel="1">` MathML): konten digambar
+    /// 30% lebih kecil (padanan `\scriptstyle`).
+    Script,
 }
 
 /// Jenis garis kotak `\menclose`.
@@ -144,6 +153,14 @@ pub enum EncloseKind {
     Box,
     /// `notation="box-notch"` — kotak dengan sudut kanan-atas terpotong.
     BoxNotch,
+    /// `notation="rounded"` — kotak sudut membulat. Polyline tidak bisa
+    /// melengkung, jadi di-approximasi kotak bersudut terpotong (chamfer).
+    Rounded,
+    /// `notation="longdiv"` — pembagian panjang: bar atas + dinding kanan
+    /// + kait kecil di kiri atas.
+    Longdiv,
+    /// `notation="actuarial"` — bar atas + dinding kanan saja (seperti ¬).
+    Actuarial,
 }
 
 /// Delimiter matriks (padanan environment LaTeX).
