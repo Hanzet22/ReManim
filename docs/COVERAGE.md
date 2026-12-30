@@ -8,7 +8,7 @@ untuk diisi ke ReManim": yang berstatus **Ported** diimplementasikan penuh
 dengan test, **Partial** berarti subset dengan batasan yang dijelaskan,
 **Excluded** sengaja tidak diporting (lihat [Exclusions](#exclusions)).
 
-> Terakhir diperbarui: rilis **1.0.2** (branch `feature/3d-morph-coverage`).
+> Terakhir diperbarui: rilis **1.0.3** (branch `dev/v1.0.3-gpu-lang`).
 > Status diperiksa otomatis lewat `cargo test --workspace`; setiap baris
 > "Ported" punya minimal satu unit test yang memetanya.
 
@@ -23,9 +23,11 @@ dengan test, **Partial** berarti subset dengan batasan yang dijelaskan,
 | Morphing / Transform | 6 | 0 | 0 |
 | Math text (LaTeX/KaTeX/MathML) | 12 | 3 | 0 |
 | Font | 5 | 1 | 0 |
-| Rendering & output | 6 | 0 | 2 |
+| Rendering & output | 9 | 0 | 2 |
 | Scene & timeline | 6 | 0 | 0 |
 | Distribusi 3 registry (crates.io/NPM/JSR) | 3 | 0 | 0 |
+| GPU offscreen (OpenGL/Vulkan, feature-gated) | 0 | 3 | 1 |
+| Bahasa matematika (`remanim-lang`) | 4 | 2 | 0 |
 
 Status legenda: **Ported** = ada + test hijau · **Partial** = ada, batasan
 terdokumentasi · **Excluded** = tidak diporting (bukan bagian target).
@@ -159,9 +161,11 @@ kurva) — diregresikan oleh `not_started_animation_does_not_touch_state`.
 | Fill + stroke (urutan Manim, subpath break benar) | ✓ | ✓ | ✓ | Ported | |
 | Render frame 3D (proyeksi + painter sort) | ✓ | ✓ | `render_pixmap_3d` | Ported | |
 | Video MP4 H.264 via ffmpeg subprocess | ✓ | ✓ | `VideoWriter` | Ported | yuv420p + faststart, verifikasi ffprobe |
+| `PhotoExporter` (PNG transparan + JPEG) | ✓ | ✓ | `PhotoExporter` + `jpeg-encoder` | Ported | tanpa ffmpeg; alpha channel utk komposit |
+| `RenderConfig` — quality & container | ✓ (`-q`) | ✓ | `Quality{Low/Medium/High/Ultra}` → CRF, `Container{Mp4/WebM/Gif/PngSeq}` | Ported | `VideoWriter::with_config`, `encode_with_callback` (progres), `encode_png_sequence`, `probe_ffmpeg` |
 | Pipeline frame→PNG bytes (untuk writer) | ✓ | ✓ | `render_png_bytes(_3d)` | Ported | |
 | Demo orbit kamera (video) | — | ✓ | `remanim orbit` | Ported | 60 frame 2.0s |
-| GPU real-time (wgpu) / interactive | — | ✓ | — | Excluded | |
+| GPU real-time (wgpu) / interactive | — | ✓ | headless offscreen saja (OpenGL/Vulkan, lihat §11) | Partial | jendela interaktif tetap Excluded |
 | Live preview window | — | ✓ | — | Excluded | |
 
 ## 9. Scene & timeline (`remanim-scene`)
@@ -177,14 +181,50 @@ kurva) — diregresikan oleh `not_started_animation_does_not_touch_state`.
 
 ## 10. Distribusi — 3 registry sinkron
 
-| Package | Registry | v1.0.2 API | Status |
+| Package | Registry | v1.0.3 API | Status |
 |---|---|---|---|
-| `remanim-core/-math/-render/-scene/-cli` | crates.io (workspace) | penuh (Rust) | Ported |
-| `@hg-base-org/remanim` (napi-rs native) | npm | subset portable: bezier, rate fns, `thereAndBackWithPause`, `laggedStartTimes`, `cameraProject/Depth`, konstanta 3D, `latexGlyphCount/mathmlGlyphCount/latexMatrixInfo`, `alignCurveCount` | Ported |
-| `@hanzet22/remanim` (pure TS) | JSR | subset portable identik + `spherePoint/torusPoint`, `mathmlMatrixInfo` | Ported |
+| `remanim-core/-math/-render/-scene/-lang/-cli` | crates.io (workspace) | penuh (Rust) | Ported |
+| `@hg-base-org/remanim` (napi-rs native) | npm | subset portable: bezier, rate fns, `thereAndBackWithPause`, `laggedStartTimes`, `cameraProject/Depth`, konstanta 3D, `latexGlyphCount/mathmlGlyphCount/latexMatrixInfo`, `alignCurveCount`, **evaluator bahasa** (`langEval`, `jEval`, `kEval`, …, `kvmDisassemble`, `kvmOpCount`) | Ported |
+| `@hanzet22/remanim` (pure TS) | JSR | subset portable identik + `spherePoint/torusPoint`, `mathmlMatrixInfo`, **subset bahasa** (`LANGUAGES`, `LangValue`, `escapeLatex`, `langValueToLatex` — formatting; interpreter tetap native) | Ported |
 
-Skema penomoran: 1.0.0 dan 1.0.1 sudah immutable di npm; sehingga rilis
-expanded API ini memakai **1.0.2** di ketiga registry secara serentak.
+Skema penomoran: 1.0.0–1.0.2 sudah immutable di npm; sehingga rilis ini
+memakai **1.0.3** di ketiga registry secara serentak.
+
+## 11. GPU offscreen (`remanim-render::gpu`) — v1.0.3
+
+| Fitur | ManimCE | ManimGL | ReManim | Status | Catatan |
+|---|---|---|---|---|---|
+| Backend OpenGL headless offscreen | — | ✓ (GL real-time) | `GlRenderer` (`glow`, feature `opengl`) | Partial | offscreen FBO saja; jendela interaktif tetap Excluded |
+| Backend Vulkan headless offscreen | — | — | `VkRenderer` (`ash`, feature `vulkan`; SPIR-V via `naga`) | Partial | idem — offscreen, bukan swapchain/window |
+| Probe kemampuan runtime | — | ✓ (driver) | `probe_vulkan()` / `probe_opengl()` / `probe_all()` | Partial | info driver + limit; fallback di level aplikasi |
+| Konversi mobject → mesh GPU | — | ✓ | `mesh_from_vmobject(_target/_camera)` (triangulasi ear-clip + fan) | Ported | stroke polyline + fill triangulated |
+| `SoftwareGpuFallback` | — | — | raster CPU fallback | Ported | jalur tanpa GPU tetap utama (default) |
+| `GpuFrame` → PNG bytes | — | ✓ | `GpuFrame::to_png_bytes` | Ported | baca FBO → tiny-skia PNG |
+| Jendela interaktif real-time (winit + wgpu, drag orbit) | — | ✓ | — | Excluded | lihat Exclusions |
+
+Catatan: kedua backend **feature-gated non-default** (dependency native
+`glow`/`ash` besar); renderer raster CPU tetap default dan deterministik.
+
+## 12. Bahasa matematika (`remanim-lang`) — v1.0.3
+
+Port bahasa pemrograman matematis (keluarga APL/J/K, Haskell, Pascal, Perl,
+Lean) sebagai evaluator ekspresi — subset, bukan compiler penuh:
+
+| Fitur | Bahasa hulu | ReManim | Status | Catatan |
+|---|---|---|---|---|
+| Interpreter Haskell subset | GHC (penuh) | `haskell::eval` — ekspresi/fungsi murni | Ported | subset ekspresi; bukan GHC |
+| Evaluator J (notasi array tacit) | jqt/j90x | `jlang::eval` | Ported | array 1-D/boxed, adverbs `' / \` |
+| K: parser + evaluator | k4/kdb+ | `klang::eval` | Ported | |
+| **K: kompiler bytecode + VM** | — | `kvm::{compile, KBytecode, Kvm::run, disassemble}` (stack VM, step limit, lambda/each/over/scan/cond) | Ported | `remanim kdis` untuk listing |
+| Lean subset (aritmetika Nat) | Lean 4 | `lean::eval` (`#eval`, theorem check kernel-lite) | Ported | checker sederhana |
+| Interpreter Pascal subset | FPC/Turbo | `pascal::eval` (program klasik, writeln) | Ported | |
+| Perl subset | perl 5 | `perl::eval` (skrip matematika) | Ported | |
+| Kontrak umum `LangEval` + `LangValue`/`LangError` | — | trait + enum universal (Int/Real/Bool/Str/List/Matrix/Unit/Func) | Ported | `evaluator(name)`, `LANGUAGES` |
+| Bridge nilai → LaTeX/teks | — | `lang_value_to_latex`, `lang_summary`, `lang_eval_to_latex`, `escape_latex` | Ported | pmatrix untuk List/Matrix, escape LaTeX |
+| CLI `lang` / `kdis` / `langdemo` | — | ✓ | Ported | `lang <lang> <src>\|--file [—latex]` |
+| Ekspos napi (npm addon) | — | `lang_eval(_latex/_summary)`, wrapper per bahasa, `kvm_disassemble`, `kvm_op_count` | Ported | binary native tetap portable |
+| Interpeter penuh (I/O, modul, closure nyata) | penuh | — | Partial | subset matematika untuk scene; bukan runtime bahasa lengkap |
+| JSR: formatting subset TS | — | `LANGUAGES`, `LangValue`, `escapeLatex`, `langValueToLatex` | Partial | interpreter tetap di Rust native/CLI |
 
 ---
 
@@ -194,11 +234,14 @@ Fitur berikut sengaja **tidak** diporting pada rilis ini — bukan karena
 lupa, melainkan di luar target arsitektur ReManim (offline-first, zero-GPU,
 pure-Rust). Baris ini menjaga batas coverage tetap jujur:
 
-1. **Interactive GL mode** — window winit + renderer wgpu real-time
-   (drag orbit, kamera mouse) ala ManimGL. ReManim menargetkan render
-   offline deterministik; jalur GPU membutuhkan dependency native besar.
-2. **Shader pipeline** — fragmen shader per-mobject GL. Digantikan flat
-   shading CPU per-quad (visual setara untuk permukaan low-poly).
+1. **Interactive GL mode** — window winit + renderer real-time (drag orbit,
+   kamera mouse) ala ManimGL. Sejak 1.0.3 ReManim punya jalur GPU
+   **headless offscreen** (OpenGL `glow` / Vulkan `ash`, feature-gated,
+   lihat §11) untuk render deterministik, tapi jendela interaktif tetap
+   Excluded — ReManim tetap menargetkan render offline.
+2. **Shader pipeline real-time** — fragmen shader per-mobject GL dengan
+   swapchain/window. Flat shading CPU per-quad + offscreen GPU tetap
+   deterministik dan setara visual untuk permukaan low-poly.
 3. **`add_fixed_in_frame_mobjects`** — layer 2D fixed di atas scene 3D;
    butuh sistem layer/frame komposit yang belum ada.
 4. **Kerning + variable font + glyph cache** — presisi tipografi penuh
@@ -212,14 +255,18 @@ pure-Rust). Baris ini menjaga batas coverage tetap jujur:
 
 Coverage fitur ini dijaga oleh test yang memetakan tiap baris "Ported":
 
-- `cargo test --workspace` — 179+ unit test (core 45, math 97, scene 28,
-  render 5, bindings 3, video e2e 1).
+- `cargo test --workspace` — 718 unit test (core 110, math 191, lang 285,
+  scene 66, render 50, cli 9 termasuk `lang_cli` + morph e2e, bindings 6,
+  doc-test 1).
+- Smoke test package: `npm test` (packages/remanim-npm, native addon) dan
+  `deno test` / `node --experimental-strip-types tests/mod_test.ts`
+  (packages/remanim-jsr).
 - CI `.github/workflows/coverage.yml` — `cargo-llvm-cov --workspace`
   (line/region per crate, artifact HTML + guard informatif ≥50%).
 - CI `.github/workflows/morph-verification.yml` — verifikasi morph
   rectangle→circle lintas 3 package (dipertahankan).
 - Demo end-to-end tervalidasi manual + ffprobe:
-  `remanim demo|render|formula|matrix|3d|orbit|morph|font|latex-external`.
+  `remanim demo|render|formula|matrix|3d|orbit|morph|font|latex-external|lang|kdis|langdemo`.
 
 Menambah fitur baru berarti menambah baris di matriks ini + testnya dalam
 PR yang sama — matriks dan kode tidak boleh berbeda.

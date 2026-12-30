@@ -58,10 +58,55 @@ const OP_SPACE: f32 = 0.22;
 /// Ukuran script (sub/sup) relatif ke ukuran dasar.
 const SCRIPT_SCALE: f32 = 0.7;
 
+/// Konteks style saat layout: display vs text style + varian font.
+/// Padangan TeX: mode display (default di sini) menempatkan limits
+/// big-op di bawah/atas; mode text menempatkannya di samping.
+#[derive(Debug, Clone, Copy)]
+struct Ctx {
+    /// Display style? (`\displaystyle` vs `\textstyle`)
+    display: bool,
+    /// Varian font aktif (`\mathrm \mathbf \mathit \mathsf`).
+    variant: crate::node::MathVariant,
+}
+
+impl Ctx {
+    /// Konteks root: display style, huruf math italic.
+    fn root() -> Self {
+        Self {
+            display: true,
+            variant: crate::node::MathVariant::Math,
+        }
+    }
+
+    /// Konteks untuk script (sub/sup/limit): selalu text style.
+    fn script(self) -> Self {
+        Self {
+            display: false,
+            ..self
+        }
+    }
+
+    /// Ganti varian font (untuk node [`MathNode::Font`]).
+    fn with_variant(self, variant: crate::node::MathVariant) -> Self {
+        Self { variant, ..self }
+    }
+
+    /// Set display style eksplisit (untuk node [`MathNode::Style`]).
+    fn with_display(self, display: bool) -> Self {
+        Self { display, ..self }
+    }
+}
+
 /// Layout sebuah MathNode. `size` = ukuran em dalam unit scene.
+/// Mode display (default) — limits big-op di bawah/atas.
 pub fn layout(node: &MathNode, font: &dyn GlyphFont, size: f32) -> Layout {
+    layout_ctx(node, font, size, Ctx::root())
+}
+
+/// Layout dengan konteks style eksplisit.
+fn layout_ctx(node: &MathNode, font: &dyn GlyphFont, size: f32, ctx: Ctx) -> Layout {
     let mut elems = Vec::new();
-    let (w, a, d) = lay(node, font, size, &mut elems, 0.0, 0.0);
+    let (w, a, d) = lay(node, font, size, ctx, &mut elems, 0.0, 0.0);
     Layout {
         elems,
         width: w,
@@ -76,6 +121,7 @@ fn lay(
     node: &MathNode,
     font: &dyn GlyphFont,
     size: f32,
+    ctx: Ctx,
     out: &mut Vec<LayoutElem>,
     x: f32,
     y: f32,
@@ -95,7 +141,7 @@ fn lay(
                         cursor += OP_SPACE * size;
                     }
                 }
-                let (w, a, d) = lay(child, font, size, out, cursor, y);
+                let (w, a, d) = lay(child, font, size, ctx, out, cursor, y);
                 cursor += w;
                 ascent = ascent.max(a);
                 descent = descent.max(d);
@@ -105,26 +151,57 @@ fn lay(
             (cursor - x, ascent, descent)
         }
         MathNode::Symbol { ch, class } => {
-            let italic = *class == crate::node::SymbolClass::Letter;
-            out.push(LayoutElem::Glyph {
-                ch: *ch,
-                x,
-                y,
-                size,
-                italic,
-            });
+            let italic = match ctx.variant {
+                crate::node::MathVariant::Math | crate::node::MathVariant::Italic => {
+                    *class == crate::node::SymbolClass::Letter
+                }
+                _ => false,
+            };
             let adv = font.advance(*ch) * size;
-            // koreksi: glyph kosong (spasi) tetap maju
-            (
-                adv.max(0.05 * size),
-                font.ascent() * size,
-                font.descent() * size,
-            )
+            if ctx.variant == crate::node::MathVariant::Bold {
+                // mathbf: double-draw dengan offset kecil = tebal
+                for dx in [0.0, 0.03 * size] {
+                    out.push(LayoutElem::Glyph {
+                        ch: *ch,
+                        x: x + dx,
+                        y,
+                        size,
+                        italic,
+                    });
+                }
+                (
+                    adv.max(0.05 * size) + 0.03 * size,
+                    font.ascent() * size,
+                    font.descent() * size,
+                )
+            } else {
+                out.push(LayoutElem::Glyph {
+                    ch: *ch,
+                    x,
+                    y,
+                    size,
+                    italic,
+                });
+                // koreksi: glyph kosong (spasi) tetap maju
+                (
+                    adv.max(0.05 * size),
+                    font.ascent() * size,
+                    font.descent() * size,
+                )
+            }
         }
         MathNode::Space(em) => (*em * size, 0.0, 0.0),
         MathNode::Frac { num, den } => {
-            let num_l = sub_layout(num, font, size);
-            let den_l = sub_layout(den, font, size);
+            // display style: num/den ukuran penuh; text style (\tfrac
+            // atau frac dalam script): dikecilkan scriptstyle
+            let csize = if ctx.display {
+                size
+            } else {
+                size * SCRIPT_SCALE
+            };
+            let sctx = ctx.script();
+            let num_l = sub_layout(num, font, csize, sctx);
+            let den_l = sub_layout(den, font, csize, sctx);
             let th = 0.05 * size;
             let bar_y = y + 0.32 * size;
             let num_y = bar_y + th / 2.0 + num_l.descent + 0.10 * size;
@@ -156,7 +233,7 @@ fn lay(
             (total_w, ascent, descent)
         }
         MathNode::Sqrt { body } => {
-            let body_l = sub_layout(body, font, size);
+            let body_l = sub_layout(body, font, size, ctx);
             let start_x = 0.72 * size;
             let top = (body_l.ascent + 0.10 * size).max(0.72 * size);
             let right = x + start_x + body_l.width + 0.12 * size;
@@ -176,10 +253,10 @@ fn lay(
             (w, top, 0.20 * size)
         }
         MathNode::Sub { base, sub } => {
-            let base_l = sub_layout(base, font, size);
+            let base_l = sub_layout(base, font, size, ctx);
             append_layout(out, &base_l, x, y);
             let csize = size * SCRIPT_SCALE;
-            let sub_l = sub_layout(sub, font, csize);
+            let sub_l = sub_layout(sub, font, csize, ctx.script());
             let sub_y = y - 0.20 * size;
             append_layout(out, &sub_l, x + base_l.width, sub_y);
             let w = base_l.width + sub_l.width + 0.05 * size;
@@ -187,10 +264,10 @@ fn lay(
             (w, base_l.ascent, descent)
         }
         MathNode::Sup { base, sup } => {
-            let base_l = sub_layout(base, font, size);
+            let base_l = sub_layout(base, font, size, ctx);
             append_layout(out, &base_l, x, y);
             let csize = size * SCRIPT_SCALE;
-            let sup_l = sub_layout(sup, font, csize);
+            let sup_l = sub_layout(sup, font, csize, ctx.script());
             let sup_y = y + (base_l.ascent * 0.72).max(0.42 * size);
             append_layout(out, &sup_l, x + base_l.width, sup_y);
             let w = base_l.width + sup_l.width + 0.05 * size;
@@ -198,8 +275,8 @@ fn lay(
             (w, ascent, base_l.descent)
         }
         MathNode::Binom { top, bottom } => {
-            let top_l = sub_layout(top, font, size);
-            let bottom_l = sub_layout(bottom, font, size);
+            let top_l = sub_layout(top, font, size, ctx);
+            let bottom_l = sub_layout(bottom, font, size, ctx);
             let gap = 0.10 * size;
             let stack_h = top_l.ascent + top_l.descent + gap + bottom_l.ascent + bottom_l.descent;
             // baseline bottom sedikit di bawah baseline dasar; top di atasnya
@@ -240,11 +317,11 @@ fn lay(
             (total_w, ascent, descent)
         }
         MathNode::SubSup { base, sub, sup } => {
-            let base_l = sub_layout(base, font, size);
+            let base_l = sub_layout(base, font, size, ctx);
             append_layout(out, &base_l, x, y);
             let csize = size * SCRIPT_SCALE;
-            let sub_l = sub_layout(sub, font, csize);
-            let sup_l = sub_layout(sup, font, csize);
+            let sub_l = sub_layout(sub, font, csize, ctx.script());
+            let sup_l = sub_layout(sup, font, csize, ctx.script());
             let sup_y = y + (base_l.ascent * 0.72).max(0.42 * size);
             let sub_y = y - 0.20 * size;
             let child_x = x + base_l.width;
@@ -256,8 +333,8 @@ fn lay(
             (w, ascent, descent)
         }
         MathNode::Root { body, index } => {
-            let body_l = sub_layout(body, font, size);
-            let idx_l = sub_layout(index, font, size * 0.6);
+            let body_l = sub_layout(body, font, size, ctx);
+            let idx_l = sub_layout(index, font, size * 0.6, ctx.script());
             let start_x = 0.72 * size;
             let top = (body_l.ascent + 0.10 * size).max(0.72 * size);
             let right = x + start_x + body_l.width + 0.12 * size;
@@ -282,7 +359,7 @@ fn lay(
             (w, top.max(idx_top - y), 0.20 * size)
         }
         MathNode::Over { base, mark } => {
-            let base_l = sub_layout(base, font, size);
+            let base_l = sub_layout(base, font, size, ctx);
             append_layout(out, &base_l, x, y);
             if is_combining(*mark) {
                 // combining glyph (macron/dot/arrow dsb) dirancang
@@ -317,7 +394,7 @@ fn lay(
             // layout semua cell
             let cell_layouts: Vec<Vec<Layout>> = rows
                 .iter()
-                .map(|r| r.iter().map(|c| sub_layout(c, font, size)).collect())
+                .map(|r| r.iter().map(|c| sub_layout(c, font, size, ctx)).collect())
                 .collect();
             let n_rows = cell_layouts.len().max(1);
             let n_cols = cell_layouts.iter().map(|cl| cl.len()).max().unwrap_or(1);
@@ -424,6 +501,241 @@ fn lay(
             let descent = (y - bottom).max(0.0);
             (left_pad + inner_w + right_pad, ascent, descent)
         }
+        MathNode::Style { body, display } => {
+            // \displaystyle / \textstyle: ubah konteks untuk sisanya
+            lay(body, font, size, ctx.with_display(*display), out, x, y)
+        }
+        MathNode::Font { body, variant } => {
+            lay(body, font, size, ctx.with_variant(*variant), out, x, y)
+        }
+        MathNode::Phantom { body, horizontal } => {
+            // ukur konten tapi JANGAN menggambar apa pun
+            let l = sub_layout(body, font, size, ctx);
+            if *horizontal {
+                (l.width, 0.0, 0.0)
+            } else {
+                (l.width, l.ascent, l.descent)
+            }
+        }
+        MathNode::Not { body } => {
+            // slash overlay: coret diagonal base (padanan \not=)
+            let base_l = sub_layout(body, font, size, ctx);
+            append_layout(out, &base_l, x, y);
+            let pad = 0.04 * size;
+            out.push(LayoutElem::Polyline {
+                pts: vec![
+                    (x - pad, y - base_l.descent - 0.06 * size),
+                    (x + base_l.width + pad, y + base_l.ascent + 0.06 * size),
+                ],
+                thickness: 0.055 * size,
+            });
+            (
+                base_l.width + 2.0 * pad,
+                base_l.ascent + 0.10 * size,
+                base_l.descent + 0.10 * size,
+            )
+        }
+        MathNode::OverUnder { base, over } => {
+            // \overline / \underline: rule selebar konten
+            let base_l = sub_layout(base, font, size, ctx);
+            append_layout(out, &base_l, x, y);
+            let th = 0.05 * size;
+            if *over {
+                out.push(LayoutElem::Rule {
+                    x,
+                    y: y + base_l.ascent + 0.08 * size,
+                    w: base_l.width,
+                    h: th,
+                });
+                (base_l.width, base_l.ascent + 0.13 * size, base_l.descent)
+            } else {
+                out.push(LayoutElem::Rule {
+                    x,
+                    y: y - base_l.descent - 0.13 * size,
+                    w: base_l.width,
+                    h: th,
+                });
+                (base_l.width, base_l.ascent, base_l.descent + 0.18 * size)
+            }
+        }
+        MathNode::Limits { base, sub, sup } => {
+            // \lim / \sum / \overset: limits di bawah/atas saat display
+            // style, di samping saat inline (degrade ke msub/msup)
+            let base_l = sub_layout(base, font, size, ctx);
+            append_layout(out, &base_l, x, y);
+            let csize = size * SCRIPT_SCALE;
+            let sctx = ctx.script();
+            match (sub, sup) {
+                (sub, sup) if ctx.display && (sub.is_some() || sup.is_some()) => {
+                    let mut ascent = base_l.ascent;
+                    let mut descent = base_l.descent;
+                    let mut w = base_l.width;
+                    if let Some(sup) = sup {
+                        let sup_l = sub_layout(sup, font, csize, sctx);
+                        let sup_y = y + base_l.ascent + 0.18 * size;
+                        append_layout(
+                            out,
+                            &sup_l,
+                            x + (base_l.width - sup_l.width) / 2.0,
+                            sup_y,
+                        );
+                        ascent = ascent.max((sup_y - y) + sup_l.ascent);
+                        w = w.max(sup_l.width);
+                    }
+                    if let Some(sub) = sub {
+                        let sub_l = sub_layout(sub, font, csize, sctx);
+                        let sub_y = y - base_l.descent - 0.22 * size - sub_l.ascent;
+                        append_layout(
+                            out,
+                            &sub_l,
+                            x + (base_l.width - sub_l.width) / 2.0,
+                            sub_y,
+                        );
+                        descent = descent.max((y - sub_y) + sub_l.descent);
+                        w = w.max(sub_l.width);
+                    }
+                    (w, ascent, descent)
+                }
+                (sub, sup) => {
+                    // inline: script di samping (seperti x_i^2)
+                    let mut w = base_l.width;
+                    let mut ascent = base_l.ascent;
+                    let mut descent = base_l.descent;
+                    let child_x = x + base_l.width;
+                    if let Some(sup) = sup {
+                        let sup_l = sub_layout(sup, font, csize, sctx);
+                        let sup_y = y + (base_l.ascent * 0.72).max(0.42 * size);
+                        append_layout(out, &sup_l, child_x, sup_y);
+                        w += sup_l.width + 0.05 * size;
+                        ascent = ascent.max((sup_y - y) + sup_l.ascent);
+                    }
+                    if let Some(sub) = sub {
+                        let sub_l = sub_layout(sub, font, csize, sctx);
+                        let sub_y = y - 0.20 * size;
+                        append_layout(out, &sub_l, child_x, sub_y);
+                        w += sub_l.width + 0.05 * size;
+                        descent = descent.max((y - sub_y) + sub_l.descent);
+                    }
+                    (w, ascent, descent)
+                }
+            }
+        }
+        MathNode::Stack { rows } => {
+            // align / aligned / substack: baris ter-center ditumpukan
+            let gap = 0.30 * size;
+            let layouts: Vec<Layout> = rows
+                .iter()
+                .map(|r| sub_layout(r, font, size, ctx))
+                .collect();
+            let max_w = layouts.iter().map(|l| l.width).fold(0.0f32, f32::max);
+            let mut baseline = y;
+            let mut descent = 0.0f32;
+            for (i, l) in layouts.iter().enumerate() {
+                append_layout(out, l, x + (max_w - l.width) / 2.0, baseline);
+                if i + 1 < layouts.len() {
+                    baseline -= l.ascent + l.descent + gap;
+                }
+            }
+            let ascent = layouts.first().map(|l| l.ascent).unwrap_or(0.0);
+            if let Some(last) = layouts.last() {
+                descent = (y - baseline) + last.descent;
+            }
+            (max_w, ascent, descent)
+        }
+        MathNode::Brace { body, label, over } => {
+            // \overbrace / \underbrace: kurawal horizontal + label
+            let base_l = sub_layout(body, font, size, ctx);
+            append_layout(out, &base_l, x, y);
+            let w = base_l.width.max(0.4 * size);
+            let tick = 0.09 * size;
+            let nub = 0.09 * size;
+            let mid = x + w / 2.0;
+            let csize = size * SCRIPT_SCALE;
+            if *over {
+                let hb = y + base_l.ascent + 0.08 * size;
+                out.push(LayoutElem::Polyline {
+                    pts: vec![
+                        (x, hb + tick),
+                        (x, hb),
+                        (mid - nub, hb),
+                        (mid, hb + tick),
+                        (mid + nub, hb),
+                        (x + w, hb),
+                        (x + w, hb + tick),
+                    ],
+                    thickness: 0.05 * size,
+                });
+                let mut ascent = (hb + tick) - y;
+                if let Some(label) = label {
+                    let label_l = sub_layout(label, font, csize, ctx.script());
+                    let ly = hb + tick + 0.05 * size + label_l.ascent;
+                    append_layout(out, &label_l, x + (w - label_l.width) / 2.0, ly);
+                    ascent = ((ly + label_l.ascent) - y).max(ascent);
+                }
+                (w, ascent, base_l.descent)
+            } else {
+                let hb = y - base_l.descent - 0.08 * size;
+                out.push(LayoutElem::Polyline {
+                    pts: vec![
+                        (x, hb - tick),
+                        (x, hb),
+                        (mid - nub, hb),
+                        (mid, hb - tick),
+                        (mid + nub, hb),
+                        (x + w, hb),
+                        (x + w, hb - tick),
+                    ],
+                    thickness: 0.05 * size,
+                });
+                let mut descent = (y - (hb - tick)) + tick;
+                if let Some(label) = label {
+                    let label_l = sub_layout(label, font, csize, ctx.script());
+                    let ly = hb - tick - 0.05 * size - label_l.ascent;
+                    append_layout(out, &label_l, x + (w - label_l.width) / 2.0, ly);
+                    descent = ((y - ly) + label_l.descent).max(descent);
+                }
+                (w, base_l.ascent, descent)
+            }
+        }
+        MathNode::Enclose { body, kind } => {
+            // \menclose: kotak poliline keliling konten
+            let base_l = sub_layout(body, font, size, ctx);
+            append_layout(out, &base_l, x, y);
+            let pad = 0.10 * size;
+            let x0 = x - pad;
+            let x1 = x + base_l.width + pad;
+            let y0 = y - base_l.descent - pad;
+            let y1 = y + base_l.ascent + pad;
+            let pts = match kind {
+                crate::node::EncloseKind::Box => vec![
+                    (x0, y0),
+                    (x1, y0),
+                    (x1, y1),
+                    (x0, y1),
+                    (x0, y0),
+                ],
+                crate::node::EncloseKind::BoxNotch => {
+                    let notch = 0.28 * size;
+                    vec![
+                        (x0, y0),
+                        (x1, y0),
+                        (x1, y1 - notch),
+                        (x1 - notch, y1),
+                        (x0, y1),
+                        (x0, y0),
+                    ]
+                }
+            };
+            out.push(LayoutElem::Polyline {
+                pts,
+                thickness: 0.05 * size,
+            });
+            (
+                base_l.width + 2.0 * pad,
+                base_l.ascent + pad,
+                base_l.descent + pad,
+            )
+        }
     }
 }
 
@@ -477,9 +789,10 @@ fn needs_space(
     (prev_opish || cur_opish) && !cur_open && !prev_close
 }
 
-/// Layout node ke layout terpisah (origin di (0, baseline 0)).
-fn sub_layout(node: &MathNode, font: &dyn GlyphFont, size: f32) -> Layout {
-    layout(node, font, size)
+/// Layout node ke layout terpisah (origin di (0, baseline 0)) dengan
+/// konteks style yang diwariskan.
+fn sub_layout(node: &MathNode, font: &dyn GlyphFont, size: f32, ctx: Ctx) -> Layout {
+    layout_ctx(node, font, size, ctx)
 }
 
 /// Gabungkan elemen layout ke `out` dengan translate (dx, dy).
@@ -857,5 +1170,401 @@ mod tests {
         };
         assert!(base_y.abs() < 1e-6, "base di baseline: {ys:?}");
         assert!(mark_y > base_y, "mark di atas base: {ys:?}");
+    }
+
+    // ------------------------------------------------------------------
+    // Node baru v1.0.3: Stack, Limits, Style, Phantom, Font, Not,
+    // OverUnder, Brace, Enclose
+    // ------------------------------------------------------------------
+
+    fn sym(ch: char, class: SymbolClass) -> MathNode {
+        MathNode::Symbol { ch, class }
+    }
+
+    fn sum_limits() -> MathNode {
+        MathNode::Limits {
+            base: Box::new(sym('∑', SymbolClass::Operator)),
+            sub: Some(Box::new(MathNode::Row(vec![sym('i', SymbolClass::Letter)]))),
+            sup: Some(Box::new(MathNode::Row(vec![sym('n', SymbolClass::Letter)]))),
+        }
+    }
+
+    fn count_polylines(l: &Layout) -> usize {
+        l.elems
+            .iter()
+            .filter(|e| matches!(e, LayoutElem::Polyline { .. }))
+            .count()
+    }
+
+    fn count_rules(l: &Layout) -> usize {
+        l.elems
+            .iter()
+            .filter(|e| matches!(e, LayoutElem::Rule { .. }))
+            .count()
+    }
+
+    #[test]
+    fn stack_layout_rows_stacked() {
+        let f = BuiltinStrokeFont;
+        let n = MathNode::Stack {
+            rows: vec![
+                MathNode::Row(vec![sym('1', SymbolClass::Digit)]),
+                MathNode::Row(vec![sym('2', SymbolClass::Digit)]),
+            ],
+        };
+        let l = layout(&n, &f, 1.0);
+        assert_eq!(l.glyph_count(), 2);
+        let ys: Vec<f32> = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { y, .. } => Some(*y),
+                _ => None,
+            })
+            .collect();
+        assert!(ys[0] > ys[1], "baris pertama di atas: {ys:?}");
+        assert!(l.width > 0.0 && l.ascent > 0.0 && l.descent > 0.0);
+    }
+
+    #[test]
+    fn limits_display_under_over() {
+        let f = BuiltinStrokeFont;
+        let l = layout(&sum_limits(), &f, 1.0);
+        // ∑ di baseline, i di bawah, n di atas
+        let glyphs: Vec<(char, f32, f32)> = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { ch, x, y, .. } => Some((*ch, *x, *y)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(glyphs.len(), 3, "{glyphs:?}");
+        let sum_y = glyphs.iter().find(|g| g.0 == '∑').unwrap().2;
+        let sub_y = glyphs.iter().find(|g| g.0 == 'i').unwrap().2;
+        let sup_y = glyphs.iter().find(|g| g.0 == 'n').unwrap().2;
+        assert!(sum_y.abs() < 1e-6, "∑ di baseline");
+        assert!(sub_y < sum_y, "i di bawah ∑: {glyphs:?}");
+        assert!(sup_y > sum_y, "n di atas ∑: {glyphs:?}");
+    }
+
+    #[test]
+    fn limits_inline_beside() {
+        let f = BuiltinStrokeFont;
+        // textstyle -> script di samping (seperti subscript biasa)
+        let n = MathNode::Style {
+            body: Box::new(sum_limits()),
+            display: false,
+        };
+        let l = layout(&n, &f, 1.0);
+        let glyphs: Vec<(char, f32, f32)> = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { ch, x, y, .. } => Some((*ch, *x, *y)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(glyphs.len(), 3);
+        let (sum_x, _) = glyphs.iter().find(|g| g.0 == '∑').map(|g| (g.1, g.2)).unwrap();
+        let (sub_x, sub_y) = glyphs.iter().find(|g| g.0 == 'i').map(|g| (g.1, g.2)).unwrap();
+        let (sup_x, sup_y) = glyphs.iter().find(|g| g.0 == 'n').map(|g| (g.1, g.2)).unwrap();
+        // di samping: x script > x base
+        assert!(sub_x > sum_x && sup_x > sum_x, "script di samping: {glyphs:?}");
+        assert!(sub_y < 0.0 && sup_y > 0.0);
+    }
+
+    #[test]
+    fn style_display_toggles_frac_size() {
+        let f = BuiltinStrokeFont;
+        let frac = || MathNode::Frac {
+            num: Box::new(sym('1', SymbolClass::Digit)),
+            den: Box::new(sym('2', SymbolClass::Digit)),
+        };
+        let disp = layout(
+            &MathNode::Style { body: Box::new(frac()), display: true },
+            &f,
+            1.0,
+        );
+        let text = layout(
+            &MathNode::Style { body: Box::new(frac()), display: false },
+            &f,
+            1.0,
+        );
+        let max_size = |l: &Layout| {
+            l.elems
+                .iter()
+                .filter_map(|e| match e {
+                    LayoutElem::Glyph { size, .. } => Some(*size),
+                    _ => None,
+                })
+                .fold(0.0f32, f32::max)
+        };
+        assert!((max_size(&disp) - 1.0).abs() < 1e-6, "display = ukuran penuh");
+        assert!(
+            (max_size(&text) - SCRIPT_SCALE).abs() < 1e-6,
+            "text = scriptsize: {}",
+            max_size(&text)
+        );
+    }
+
+    #[test]
+    fn phantom_no_glyphs_but_width() {
+        let f = BuiltinStrokeFont;
+        let body = || {
+            MathNode::Row(vec![
+                sym('a', SymbolClass::Letter),
+                sym('b', SymbolClass::Letter),
+            ])
+        };
+        let p = layout(
+            &MathNode::Phantom { body: Box::new(body()), horizontal: false },
+            &f,
+            1.0,
+        );
+        assert_eq!(p.glyph_count(), 0, "tanpa glyph");
+        assert!(p.width > 0.0, "lebar tetap dipertahankan");
+        assert!(p.ascent > 0.0, "tinggi tetap");
+        let hp = layout(
+            &MathNode::Phantom { body: Box::new(body()), horizontal: true },
+            &f,
+            1.0,
+        );
+        assert_eq!(hp.glyph_count(), 0);
+        assert!(hp.width > 0.0);
+        assert!(hp.ascent < 1e-6, "hphantom tidak menyimpan tinggi");
+        // lebar phantom sama dengan lebar konten aslinya
+        let real = layout(&body(), &f, 1.0);
+        assert!((p.width - real.width).abs() < 1e-5);
+    }
+
+    #[test]
+    fn brace_over_has_polyline_and_label() {
+        let f = BuiltinStrokeFont;
+        let n = MathNode::Brace {
+            body: Box::new(MathNode::Row(vec![
+                sym('a', SymbolClass::Letter),
+                sym('+', SymbolClass::Operator),
+                sym('b', SymbolClass::Letter),
+            ])),
+            label: Some(Box::new(MathNode::Row(vec![sym('n', SymbolClass::Letter)]))),
+            over: true,
+        };
+        let l = layout(&n, &f, 1.0);
+        assert_eq!(count_polylines(&l), 1, "kurawal horizontal = polyline");
+        assert_eq!(l.glyph_count(), 4, "a + b + label n");
+        // label di atas baseline
+        let label_y = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { ch, y, .. } if *ch == 'n' => Some(*y),
+                _ => None,
+            })
+            .next()
+            .unwrap();
+        assert!(label_y > 0.0, "label n di atas: {label_y}");
+    }
+
+    #[test]
+    fn underbrace_label_below() {
+        let f = BuiltinStrokeFont;
+        let n = MathNode::Brace {
+            body: Box::new(MathNode::Row(vec![sym('x', SymbolClass::Letter)])),
+            label: Some(Box::new(MathNode::Row(vec![sym('m', SymbolClass::Letter)]))),
+            over: false,
+        };
+        let l = layout(&n, &f, 1.0);
+        assert_eq!(count_polylines(&l), 1);
+        let label_y = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { ch, y, .. } if *ch == 'm' => Some(*y),
+                _ => None,
+            })
+            .next()
+            .unwrap();
+        assert!(label_y < 0.0, "label di bawah: {label_y}");
+    }
+
+    #[test]
+    fn enclose_box_and_notch_polylines() {
+        let f = BuiltinStrokeFont;
+        let body = || Box::new(sym('x', SymbolClass::Letter));
+        let b = layout(
+            &MathNode::Enclose { body: body(), kind: crate::node::EncloseKind::Box },
+            &f,
+            1.0,
+        );
+        let pts_box = b
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Polyline { pts, .. } => Some(pts.len()),
+                _ => None,
+            })
+            .next()
+            .unwrap();
+        assert_eq!(pts_box, 5, "kotak tertutup = 5 titik");
+        let bn = layout(
+            &MathNode::Enclose { body: body(), kind: crate::node::EncloseKind::BoxNotch },
+            &f,
+            1.0,
+        );
+        let pts_notch = bn
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Polyline { pts, .. } => Some(pts.len()),
+                _ => None,
+            })
+            .next()
+            .unwrap();
+        assert_eq!(pts_notch, 6, "box-notch = 6 titik (sudut terpotong)");
+        // enclose lebih lebar dari base (padding)
+        let base = layout(&*body(), &f, 1.0);
+        assert!(b.width > base.width);
+    }
+
+    #[test]
+    fn not_slash_overlay() {
+        let f = BuiltinStrokeFont;
+        let n = MathNode::Not {
+            body: Box::new(sym('=', SymbolClass::Relation)),
+        };
+        let l = layout(&n, &f, 1.0);
+        assert_eq!(l.glyph_count(), 1, "base '=' tetap digambar");
+        assert_eq!(count_polylines(&l), 1, "slash overlay");
+        // slash menembus kotak base
+        let (y0, y1) = l
+            .elems
+            .iter()
+            .find_map(|e| match e {
+                LayoutElem::Polyline { pts, .. } => Some((pts[0].1, pts[1].1)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(y1 > y0, "slash diagonal naik");
+    }
+
+    #[test]
+    fn overline_underline_rules() {
+        let f = BuiltinStrokeFont;
+        let base = || Box::new(MathNode::Row(vec![sym('x', SymbolClass::Letter)]));
+        let over = layout(
+            &MathNode::OverUnder { base: base(), over: true },
+            &f,
+            1.0,
+        );
+        assert_eq!(count_rules(&over), 1, "overline = rule");
+        let glyph_y = over
+            .elems
+            .iter()
+            .find_map(|e| match e {
+                LayoutElem::Glyph { y, .. } => Some(*y),
+                _ => None,
+            })
+            .unwrap();
+        let rule_y = over
+            .elems
+            .iter()
+            .find_map(|e| match e {
+                LayoutElem::Rule { y, .. } => Some(*y),
+                _ => None,
+            })
+            .unwrap();
+        assert!(rule_y > glyph_y, "rule overline di atas base");
+        let under = layout(
+            &MathNode::OverUnder { base: base(), over: false },
+            &f,
+            1.0,
+        );
+        let rule_y2 = under
+            .elems
+            .iter()
+            .find_map(|e| match e {
+                LayoutElem::Rule { y, .. } => Some(*y),
+                _ => None,
+            })
+            .unwrap();
+        assert!(rule_y2 < glyph_y, "rule underline di bawah base");
+    }
+
+    #[test]
+    fn font_variant_layout_flags() {
+        let f = BuiltinStrokeFont;
+        let letter_x = || Box::new(MathNode::Row(vec![sym('x', SymbolClass::Letter)]));
+        // bold: double-draw -> 2 glyph, upright
+        let bold = layout(
+            &MathNode::Font { body: letter_x(), variant: crate::node::MathVariant::Bold },
+            &f,
+            1.0,
+        );
+        assert_eq!(bold.glyph_count(), 2, "mathbf = double-draw");
+        let italics: Vec<bool> = bold
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { italic, .. } => Some(*italic),
+                _ => None,
+            })
+            .collect();
+        assert!(italics.iter().all(|i| !i), "mathbf upright");
+        assert!(bold.width > layout(&*letter_x(), &f, 1.0).width, "bold lebih lebar");
+        // italic eksplisit
+        let it = layout(
+            &MathNode::Font { body: letter_x(), variant: crate::node::MathVariant::Italic },
+            &f,
+            1.0,
+        );
+        assert_eq!(it.glyph_count(), 1);
+        // normal upright: italic = false
+        let rm = layout(
+            &MathNode::Font { body: letter_x(), variant: crate::node::MathVariant::Normal },
+            &f,
+            1.0,
+        );
+        let flags: Vec<bool> = rm
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { italic, .. } => Some(*italic),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(flags, vec![false], "mathrm upright");
+        // default math: huruf tetap italic
+        let plain = layout(&*letter_x(), &f, 1.0);
+        let flags2: Vec<bool> = plain
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { italic, .. } => Some(*italic),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(flags2, vec![true]);
+    }
+
+    #[test]
+    fn prime_layout_above_base() {
+        let f = BuiltinStrokeFont;
+        // f' -> Sup{f, ′}: prime kecil di atas kanan
+        let n = MathNode::Sup {
+            base: Box::new(sym('f', SymbolClass::Letter)),
+            sup: Box::new(sym('′', SymbolClass::Other)),
+        };
+        let l = layout(&n, &f, 1.0);
+        assert_eq!(l.glyph_count(), 2);
+        let sizes: Vec<f32> = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { size, .. } => Some(*size),
+                _ => None,
+            })
+            .collect();
+        assert!((sizes[1] - SCRIPT_SCALE).abs() < 1e-6, "prime scriptsize");
     }
 }

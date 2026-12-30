@@ -5,7 +5,27 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 readme.workspace = true
-description = "Raster and video rendering backends for ReManim"
+description = "Raster, photo, video, and GPU (OpenGL/Vulkan) rendering backends for ReManim"
 [dependencies]
-remanim-core = { version = "1.0.1", path = "../remanim-core" }
+remanim-core = { version = "1.0.3", path = "../remanim-core" }
 tiny-skia = "0.11"
+# Enkoder JPEG (MIT/Apache-2.0) untuk PhotoExporter.
+jpeg-encoder = "0.6"
+
+# ------------------------------------------------------------------
+# Backend GPU — opsional, tidak ada di default features supaya crate
+# tetap buildable di sandbox/server tanpa driver GPU.
+# ------------------------------------------------------------------
+# OpenGL: glow menerima `glow::Context` yang dibuat pemanggil
+# (glutin/winit/SDL), jadi crate ini tidak punya dependency windowing.
+glow = { version = "0.16", optional = true }
+# Vulkan: ash + naga (kompilasi GLSL -> SPIR-V saat runtime).
+ash = { version = "0.38", optional = true, default-features = false, features = ["loaded"] }
+naga = { version = "24", optional = true, features = ["glsl-in", "spv-out"] }
+
+[features]
+default = []
+# Render offscreen via OpenGL 3.3 (glow): framebuffer + read_pixels.
+opengl = ["dep:glow"]
+# Render offscreen via Vulkan 1.x (ash): renderpass + copy image ke buffer.
+vulkan = ["dep:ash", "dep:naga"]

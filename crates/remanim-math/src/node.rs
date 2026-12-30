@@ -75,6 +75,75 @@ pub enum MathNode {
     },
     /// Spasi horizontal dalam em.
     Space(f32),
+    /// Mode math/text style — padanan `\displaystyle` / `\textstyle`.
+    /// `display = true` -> limits big-op di bawah/atas, frac ukuran penuh.
+    Style {
+        body: Box<MathNode>,
+        display: bool,
+    },
+    /// Operator dengan limits (padanan `\lim`, `\sum_{..}^{..}`,
+    /// `\overset`/`\underset`). Saat display style: sub di bawah, sup di
+    /// atas; saat inline: sub/sup di samping (degrade ke msub/msup).
+    Limits {
+        base: Box<MathNode>,
+        sub: Option<Box<MathNode>>,
+        sup: Option<Box<MathNode>>,
+    },
+    /// Tumpukan baris ter-center — padanan `\begin{align}` /
+    /// `\begin{aligned}` (dengan `&` di-flatten) dan `\substack`.
+    Stack { rows: Vec<MathNode> },
+    /// Ruang selebar konten tanpa menggambar glyph — `\phantom` /
+    /// `\hphantom`. `horizontal = true` -> hanya lebar dipertahankan.
+    Phantom {
+        body: Box<MathNode>,
+        horizontal: bool,
+    },
+    /// Grup dengan varian font (`\mathrm \mathbf \mathit \mathsf`).
+    Font {
+        body: Box<MathNode>,
+        variant: MathVariant,
+    },
+    /// Coretan diagonal (slash overlay) di atas base — padanan `\not=`.
+    Not { body: Box<MathNode> },
+    /// Garis di atas/bawah base — padanan `\overline` / `\underline`.
+    OverUnder { base: Box<MathNode>, over: bool },
+    /// Kurung kurawal horizontal dengan label — padanan
+    /// `\overbrace{..}^{..}` / `\underbrace{..}_{..}`.
+    Brace {
+        body: Box<MathNode>,
+        label: Option<Box<MathNode>>,
+        over: bool,
+    },
+    /// Kotak/garis keliling — padanan `\menclose` MathML.
+    Enclose {
+        body: Box<MathNode>,
+        kind: EncloseKind,
+    },
+}
+
+/// Varian font untuk grup `\mathrm \mathbf \mathit \mathsf` /
+/// `mathvariant` MathML.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MathVariant {
+    /// Matematika biasa (default): huruf italic.
+    Math,
+    /// `\mathrm` / `\operatorname` — semua upright.
+    Normal,
+    /// `\mathbf` — upright + tebal (di-layout double-draw offset kecil).
+    Bold,
+    /// `\mathit` — huruf italic eksplisit.
+    Italic,
+    /// `\mathsf` — upright (approximasi: tanpa font sans terpisah).
+    Sans,
+}
+
+/// Jenis garis kotak `\menclose`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncloseKind {
+    /// `notation="box"` — kotak tertutup.
+    Box,
+    /// `notation="box-notch"` — kotak dengan sudut kanan-atas terpotong.
+    BoxNotch,
 }
 
 /// Delimiter matriks (padanan environment LaTeX).
@@ -108,6 +177,14 @@ impl MathNode {
     pub fn class_first(&self) -> Option<SymbolClass> {
         match self {
             MathNode::Row(items) => items.first().and_then(|n| n.class_first()),
+            MathNode::Style { body: inner, .. }
+            | MathNode::Font { body: inner, .. }
+            | MathNode::Not { body: inner }
+            | MathNode::OverUnder { base: inner, .. }
+            | MathNode::Brace { body: inner, .. }
+            | MathNode::Enclose { body: inner, .. }
+            | MathNode::Limits { base: inner, .. } => inner.class_first(),
+            MathNode::Stack { rows } => rows.first().and_then(|n| n.class_first()),
             other => other.class(),
         }
     }
@@ -117,6 +194,14 @@ impl MathNode {
     pub fn class_last(&self) -> Option<SymbolClass> {
         match self {
             MathNode::Row(items) => items.last().and_then(|n| n.class_last()),
+            MathNode::Style { body: inner, .. }
+            | MathNode::Font { body: inner, .. }
+            | MathNode::Not { body: inner }
+            | MathNode::OverUnder { base: inner, .. }
+            | MathNode::Brace { body: inner, .. }
+            | MathNode::Enclose { body: inner, .. }
+            | MathNode::Limits { base: inner, .. } => inner.class_last(),
+            MathNode::Stack { rows } => rows.last().and_then(|n| n.class_last()),
             other => other.class(),
         }
     }
@@ -206,5 +291,95 @@ mod tests {
             }
             other => panic!("harus Matrix, dapat {other:?}"),
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Node baru v1.0.3
+    // ------------------------------------------------------------------
+
+    fn letter(ch: char) -> MathNode {
+        MathNode::Symbol {
+            ch,
+            class: SymbolClass::Letter,
+        }
+    }
+
+    #[test]
+    fn limits_class_first_delegates_to_base() {
+        // \sum punya class Operator — Limits harus mewarisi untuk spacing
+        let n = MathNode::Limits {
+            base: Box::new(MathNode::Symbol {
+                ch: '∑',
+                class: SymbolClass::Operator,
+            }),
+            sub: Some(Box::new(letter('i'))),
+            sup: None,
+        };
+        assert_eq!(n.class_first(), Some(SymbolClass::Operator));
+        assert_eq!(n.class_last(), Some(SymbolClass::Operator));
+    }
+
+    #[test]
+    fn style_font_not_delegate_class() {
+        let sty = MathNode::Style {
+            body: Box::new(letter('x')),
+            display: true,
+        };
+        assert_eq!(sty.class_first(), Some(SymbolClass::Letter));
+
+        let f = MathNode::Font {
+            body: Box::new(letter('b')),
+            variant: MathVariant::Bold,
+        };
+        assert_eq!(f.class_last(), Some(SymbolClass::Letter));
+
+        let not = MathNode::Not {
+            body: Box::new(MathNode::Symbol {
+                ch: '=',
+                class: SymbolClass::Relation,
+            }),
+        };
+        assert_eq!(not.class_first(), Some(SymbolClass::Relation));
+    }
+
+    #[test]
+    fn stack_class_first_last_rows() {
+        let s = MathNode::Stack {
+            rows: vec![MathNode::Row(vec![letter('a')]), MathNode::Row(vec![letter('b')])],
+        };
+        assert_eq!(s.class_first(), Some(SymbolClass::Letter));
+        assert_eq!(s.class_last(), Some(SymbolClass::Letter));
+    }
+
+    #[test]
+    fn phantom_has_no_class() {
+        // phantom tidak terlihat — tidak boleh memicu spacing operator
+        let p = MathNode::Phantom {
+            body: Box::new(MathNode::Symbol {
+                ch: '+',
+                class: SymbolClass::Operator,
+            }),
+            horizontal: true,
+        };
+        assert_eq!(p.class_first(), None);
+        assert_eq!(p.class_last(), None);
+    }
+
+    #[test]
+    fn brace_enclose_delegate_class() {
+        let br = MathNode::Brace {
+            body: Box::new(letter('x')),
+            label: Some(Box::new(letter('n'))),
+            over: true,
+        };
+        assert_eq!(br.class_first(), Some(SymbolClass::Letter));
+        let en = MathNode::Enclose {
+            body: Box::new(MathNode::Symbol {
+                ch: '1',
+                class: SymbolClass::Digit,
+            }),
+            kind: crate::node::EncloseKind::Box,
+        };
+        assert_eq!(en.class_last(), Some(SymbolClass::Digit));
     }
 }

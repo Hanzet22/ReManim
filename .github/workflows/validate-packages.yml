@@ -43,6 +43,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo check --workspace
+          # v1.0.3: backend GPU feature-gated ikut divalidasi
+          cargo check -p remanim-render --features opengl,vulkan
           cargo publish --dry-run --no-verify --allow-dirty -p remanim-core
           for c in remanim-core remanim-math remanim-render remanim-scene remanim-cli; do cargo package --list -p "$c" >/dev/null; done
   npm-validate:

@@ -50,7 +50,7 @@ jobs:
       - name: Upload npm tarball
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: remanim-npm-1.0.2
+          name: remanim-npm-1.0.3
           path: packages/remanim-npm/*.tgz
           if-no-files-found: error
           retention-days: 14

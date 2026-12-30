@@ -1,9 +1,12 @@
 //! ReManim native Node.js bindings (napi-rs).
 //!
 //! Ekspos subset portable API Rust: geometri bezier, rate functions,
-//! kamera 3D, struktur parser math (LaTeX/MathML/matriks), dan
-//! konstanta 3D mobject. Scene penuh + raster render + video tetap
-//! lewat Rust workspace/CLI (lihat README).
+//! kamera 3D, struktur parser math (LaTeX/MathML/matriks), konstanta 3D
+//! mobject, dan (v1.0.3) evaluator bahasa matematika + introspeksi
+//! bytecode K dari `remanim-lang`. Scene penuh + raster render + video +
+//! GPU (OpenGL/Vulkan, feature-gated) + PhotoExporter tetap lewat Rust
+//! workspace/CLI — tidak diekspos native agar binary tetap portable
+//! (subset portable, lihat README).
 
 use napi::bindgen_prelude::Result;
 use napi::{Error, Status};
@@ -288,6 +291,22 @@ fn glyph_count_of(node: &remanim_math::MathNode) -> u32 {
             };
             cells + parens
         }
+        MathNode::Style { body, .. } => glyph_count_of(body),
+        MathNode::Limits { base, sub, sup } => {
+            glyph_count_of(base)
+                + sub.as_ref().map(|n| glyph_count_of(n)).unwrap_or(0)
+                + sup.as_ref().map(|n| glyph_count_of(n)).unwrap_or(0)
+        }
+        MathNode::Stack { rows } => rows.iter().map(glyph_count_of).sum(),
+        MathNode::Phantom { body, .. } => glyph_count_of(body),
+        MathNode::Font { body, .. } => glyph_count_of(body),
+        MathNode::Not { body } => glyph_count_of(body) + 1, // +1 slash
+        MathNode::OverUnder { base, .. } => glyph_count_of(base) + 1, // +1 rule
+        MathNode::Brace { body, label, .. } => {
+            glyph_count_of(body) + 1
+                + label.as_ref().map(|n| glyph_count_of(n)).unwrap_or(0)
+        }
+        MathNode::Enclose { body, .. } => glyph_count_of(body) + 1, // +1 box
         MathNode::Space(_) => 0,
     }
 }
@@ -344,6 +363,121 @@ pub fn latex_matrix_info(tex: String) -> Result<Option<Vec<i32>>> {
     }))
 }
 
+// ---------------------------------------------------------------------------
+// v1.0.3 — evaluator bahasa matematika (remanim-lang) + introspeksi bytecode K
+// ---------------------------------------------------------------------------
+
+use remanim_lang::LangEval;
+
+/// Daftar bahasa yang didukung `lang_eval` (nama kanonik).
+#[napi]
+pub fn lang_languages() -> Vec<String> {
+    remanim_lang::LANGUAGES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
+}
+
+fn eval_with(lang_name: &str, source: &str) -> Result<String> {
+    let ev = remanim_lang::evaluator(lang_name).ok_or_else(|| {
+        napi_err(format!(
+            "unknown language `{lang_name}` (pilih: {})",
+            remanim_lang::LANGUAGES.join(" ")
+        ))
+    })?;
+    let value = ev
+        .eval(source)
+        .map_err(|e| napi_err(format!("{}: {e}", ev.name())))?;
+    Ok(value.to_string())
+}
+
+fn eval_with_bridge(
+    lang_name: &str,
+    source: &str,
+    f: impl Fn(&dyn LangEval, &str) -> std::result::Result<String, remanim_lang::LangError>,
+) -> Result<String> {
+    let ev = remanim_lang::evaluator(lang_name).ok_or_else(|| {
+        napi_err(format!(
+            "unknown language `{lang_name}` (pilih: {})",
+            remanim_lang::LANGUAGES.join(" ")
+        ))
+    })?;
+    f(ev.as_ref(), source).map_err(|e| napi_err(format!("{}: {e}", ev.name())))
+}
+
+/// Evaluasi sumber lewat evaluator bahasa tertentu; hasil = `Display`
+/// `LangValue` (Int/Real/Bool/Str/List/Matrix/Unit/Func).
+#[napi]
+pub fn lang_eval(language: String, source: String) -> Result<String> {
+    eval_with(&language, &source)
+}
+
+/// Evaluasi + konversi hasil ke LaTeX (via `bridge::lang_eval_to_latex`) —
+/// siap untuk MathTex.
+#[napi]
+pub fn lang_eval_latex(language: String, source: String) -> Result<String> {
+    eval_with_bridge(&language, &source, remanim_lang::bridge::lang_eval_to_latex)
+}
+
+/// Evaluasi + ringkasan `nama_lang: hasil` (via `bridge::lang_summary`).
+#[napi]
+pub fn lang_eval_summary(language: String, source: String) -> Result<String> {
+    eval_with_bridge(&language, &source, remanim_lang::bridge::lang_summary)
+}
+
+/// Wrapper tipis evaluator Haskell (subset ekspresi/fungsi murni).
+#[napi]
+pub fn haskell_eval(source: String) -> Result<String> {
+    eval_with("haskell", &source)
+}
+
+/// Wrapper tipis evaluator J (notasi array tacit ala APL).
+#[napi]
+pub fn j_eval(source: String) -> Result<String> {
+    eval_with("j", &source)
+}
+
+/// Wrapper tipis evaluator K (jalur kompiler bytecode + VM).
+#[napi]
+pub fn k_eval(source: String) -> Result<String> {
+    eval_with("k", &source)
+}
+
+/// Wrapper tipis evaluator Lean (checker aritmetika Nat).
+#[napi]
+pub fn lean_eval(source: String) -> Result<String> {
+    eval_with("lean", &source)
+}
+
+/// Wrapper tipis interpreter Pascal (subset Turbo-Pascal klasik).
+#[napi]
+pub fn pascal_eval(source: String) -> Result<String> {
+    eval_with("pascal", &source)
+}
+
+/// Wrapper tipis evaluator Perl (subset skrip matematika).
+#[napi]
+pub fn perl_eval(source: String) -> Result<String> {
+    eval_with("perl", &source)
+}
+
+/// Kompilasi sumber K -> listing bytecode readable (`kvm::compile` +
+/// `kvm::disassemble`), lengkap dengan konstanta dan nama terintern.
+#[napi]
+pub fn kvm_disassemble(source: String) -> Result<String> {
+    let prog = remanim_lang::kvm::compile(&source)
+        .map_err(|e| napi_err(format!("K compile: {e}")))?;
+    Ok(remanim_lang::kvm::disassemble(&prog))
+}
+
+/// Jumlah instruksi bytecode hasil kompilasi sumber K.
+#[napi]
+pub fn kvm_op_count(source: String) -> Result<u32> {
+    let prog = remanim_lang::kvm::compile(&source)
+        .map_err(|e| napi_err(format!("K compile: {e}")))?;
+    Ok(prog.ops.len() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +510,47 @@ mod tests {
     fn lagged_times_match_rust() {
         let times = lagged_start_times(2, 0.5, 1.5).unwrap();
         assert_eq!(times, vec![0.0, 0.5]);
+    }
+
+    #[test]
+    fn lang_evaluations_display_and_bridge() {
+        assert!(lang_languages().contains(&"k".to_string()));
+        assert_eq!(lang_languages().len(), 6);
+        assert_eq!(lang_eval("j".into(), "+/ 1 2 3".into()).unwrap(), "6");
+        assert_eq!(k_eval("{x*y}[3;4]".into()).unwrap(), "12");
+        assert_eq!(haskell_eval("1 + 2".into()).unwrap(), "3");
+        assert_eq!(pascal_eval("begin write(2 + 3); end.".into()).unwrap(), "5");
+        assert_eq!(perl_eval("1.5 + 1".into()).unwrap(), "2.5");
+        assert_eq!(
+            lang_eval_summary("pascal".into(), "begin write(2 + 3); end.".into()).unwrap(),
+            "pascal: 5"
+        );
+        assert_eq!(lang_eval_latex("haskell".into(), "1 + 2".into()).unwrap(), "3");
+        assert_eq!(
+            lang_eval_latex("j".into(), "1 2 3".into()).unwrap(),
+            "\\begin{pmatrix} 1 & 2 & 3 \\end{pmatrix}"
+        );
+    }
+
+    #[test]
+    fn lang_unknown_language_lists_options() {
+        let err = lang_eval("cobol".into(), "1".into()).unwrap_err();
+        let msg = format!("{err}");
+        assert!(msg.contains("unknown language"), "{msg}");
+        assert!(msg.contains("haskell"), "{msg}");
+        // error evaluasi juga napi Error dengan pesan interpreter
+        let err = haskell_eval("1 +".into()).unwrap_err();
+        assert!(!format!("{err}").is_empty());
+    }
+
+    #[test]
+    fn kvm_introspection() {
+        let listing = kvm_disassemble("a: 5\nf: {x*a}\nf 3".into()).unwrap();
+        assert!(listing.contains("PushConst"), "{listing}");
+        assert!(listing.contains("Return"), "{listing}");
+        assert!(kvm_op_count("1+2*3".into()).unwrap() > 3);
+        // sumber invalid -> napi Error
+        assert!(kvm_disassemble("(+".into()).is_err());
+        assert!(kvm_op_count("1 2".into()).is_ok());
     }
 }

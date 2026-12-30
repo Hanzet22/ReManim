@@ -81,10 +81,21 @@ impl RasterRenderer {
 
     /// Render satu frame sebagai Pixmap tiny-skia.
     pub fn render_pixmap(&self, vmobjects: &[VMobject]) -> Pixmap {
+        self.render_pixmap_bg(vmobjects, Some(BACKGROUND))
+    }
+
+    /// Render dengan background eksplisit (API baru). `None` = tidak
+    /// di-fill sama sekali -> alpha 0 di area kosong (foto transparan,
+    /// dipakai [`PhotoExporter`](crate::photo::PhotoExporter)).
+    /// Perilaku `render_pixmap` lama tidak berubah.
+    pub fn render_pixmap_bg(&self, vmobjects: &[VMobject], background: Option<Rgba>) -> Pixmap {
         let mut pixmap =
             Pixmap::new(self.size.width, self.size.height).expect("pixmap alloc gagal");
-        let bg = Color::from_rgba(BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, BACKGROUND.a).unwrap();
-        pixmap.fill(bg);
+        if let Some(bg_color) = background {
+            let bg =
+                Color::from_rgba(bg_color.r, bg_color.g, bg_color.b, bg_color.a).unwrap();
+            pixmap.fill(bg);
+        }
 
         let t = Transform::identity();
         for v in vmobjects {
@@ -264,6 +275,26 @@ mod tests {
         let c = circle(Point3D::ZERO, 2.0);
         let data = r.render_frame(&[c]);
         assert_eq!(data.len(), (854 * 480 * 4) as usize);
+    }
+
+    #[test]
+    fn render_pixmap_bg_transparent_and_custom() {
+        let r = RasterRenderer::new(FrameSize {
+            width: 64,
+            height: 48,
+        });
+        let c = circle(Point3D::ZERO, 1.0);
+        // None = tanpa fill -> alpha 0 di pojok
+        let transparent = r.render_pixmap_bg(&[c.clone()], None);
+        assert_eq!(transparent.data()[3], 0, "pojok harus alpha 0");
+        // background custom merah
+        let red = r.render_pixmap_bg(&[c.clone()], Some(Rgba::new(1.0, 0.0, 0.0, 1.0)));
+        assert_eq!(red.data()[0], 255, "pojok harus merah");
+        assert_eq!(red.data()[3], 255);
+        // render_pixmap lama tetap background hitam
+        let default = r.render_pixmap(&[c]);
+        assert_eq!(default.data()[3], 255);
+        assert_eq!(default.data()[0], 0);
     }
 
     #[test]

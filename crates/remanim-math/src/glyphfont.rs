@@ -521,6 +521,17 @@ fn builtin_curves(ch: char) -> Vec<CubicBezier> {
                 out.extend(dot_curves(0.12 + i as f32 * 0.18, 0.04, 0.045));
             }
         }
+        // --- prime marks (untuk x' \prime) ---
+        '′' => out.push(seg((0.18, 0.10), (0.30, 0.62))),
+        '″' => {
+            out.push(seg((0.10, 0.10), (0.22, 0.62)));
+            out.push(seg((0.30, 0.10), (0.42, 0.62)));
+        }
+        '‴' => {
+            out.push(seg((0.06, 0.10), (0.18, 0.62)));
+            out.push(seg((0.24, 0.10), (0.36, 0.62)));
+            out.push(seg((0.42, 0.10), (0.54, 0.62)));
+        }
         // tofu: kotak dengan lubang (EvenOdd)
         _ => {
             let (x0, y0, x1, y1) = (0.06, 0.0, 0.46, 0.66);
@@ -554,6 +565,9 @@ impl GlyphFont for BuiltinStrokeFont {
             '…' => 0.62,
             '^' | '~' | '_' | '\u{0304}' | '\u{0308}' | '\u{20D7}' => 0.62,
             '\u{0307}' => 0.30,
+            '′' => 0.30,
+            '″' => 0.50,
+            '‴' => 0.66,
             _ => 0.55,
         }
     }
@@ -606,6 +620,9 @@ impl GlyphFont for BuiltinStrokeFont {
                 | '\u{0307}'
                 | '\u{0308}'
                 | '\u{20D7}'
+                | '′'
+                | '″'
+                | '‴'
         )
     }
 

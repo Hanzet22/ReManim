@@ -8,36 +8,50 @@ ReManim is a Rust-first vector animation engine inspired by Manim Community Edit
 - JSR: [@hanzet22/remanim](https://jsr.io/@hanzet22/remanim)
 - Rust crates: [crates.io search](https://crates.io/search?q=remanim)
 
-**v1.0.2** ships the expanded, synchronized API across all three registries
-(1.0.0/1.0.1 are immutable on npm, so the synchronized expanded release is
-numbered 1.0.2). New in 1.0.2 — see [docs/COVERAGE.md](docs/COVERAGE.md) for
-the full feature-parity matrix against ManimCE & ManimGL:
+**v1.0.3** ships the synchronized API across all three registries
+(1.0.0/1.0.1/1.0.2 are immutable on npm). New in 1.0.3 — see
+[docs/COVERAGE.md](docs/COVERAGE.md) for the full feature-parity matrix
+against ManimCE & ManimGL:
 
-- **3D system**: orbit camera (theta/phi/zoom/pan, ortho + perspective),
-  `ThreeDAxes`, parametric `Surface`, `Sphere`, `Torus`, `Cube`/`Box`,
-  `Prism`, `Dot3D`, `Line3D`/`Arrow3D`, flat shading, painter's depth sort.
-- **Morphing**: `TransformMatchingTex`, `TransformMatchingShapes`,
-  `ReplacementTransform`, `TransformFromCopy`, `CrossFade`, `MoveToTarget`,
-  `Restore` — with a timeline that fixes not-started animations touching state.
-- **Animations**: `Write`, `Unwrite`, `DrawBorderThenFill`, `Indicate`,
-  `Flash`, `FocusOn`, `Circumscribe`, `ApplyWave`, `Rotate`, `ScaleInPlace`,
-  `Shift`, plus `AnimationGroup` / `Succession` / `LaggedStart` (`lag_ratio`).
-- **Math stack**: matrix environments (`matrix/pmatrix/bmatrix/Bmatrix/
-  vmatrix/cases/array`), `\sqrt[n]`, accents, `\mathbb`, 150+ symbols,
-  MathML `mtable/mroot/mover/…`, KaTeX-style structured errors with command
-  suggestions, and an optional external LaTeX pipeline (`latex` + `dvipng`).
-- **Custom fonts**: `FontSpec` (`font=` name-or-path, weight, slant),
-  `FontManager` cache, `FontStack` fallback chain (spec → system default →
-  builtin geometric → tofu), `font_size` and `line_spacing` params.
-- **Coverage tooling**: `cargo-llvm-cov` CI job + the parity matrix in
-  [docs/COVERAGE.md](docs/COVERAGE.md) (including explicit exclusions).
+- **GPU render (feature-gated)**: `remanim-render::gpu` — headless offscreen
+  OpenGL (`glow`, feature `opengl`) and Vulkan (`ash` + SPIR-V via `naga`,
+  feature `vulkan`) backends, `probe_vulkan()/probe_opengl()` runtime
+  capability probing, `mesh_from_vmobject`, `SoftwareGpuFallback`, and
+  `GpuFrame::to_png_bytes`. Non-default features; CPU raster stays default.
+- **Photo / video export**: `PhotoExporter` (transparent PNG + JPEG),
+  `RenderConfig{width, height, fps, quality, container}` with
+  `Quality{Low..Ultra}` and `Container{Mp4, WebM, Gif, PngSeq}`,
+  `VideoWriter::with_config`, `encode_with_callback`, `encode_png_sequence`,
+  `probe_ffmpeg`.
+- **Math-language interpreters** (new crate `remanim-lang`): Haskell, J, K,
+  Lean, Pascal, Perl evaluators behind the `LangEval` contract, a K bytecode
+  compiler + stack VM (`kvm::{compile, KBytecode, Kvm::run, disassemble}`),
+  and a LaTeX bridge (`lang_value_to_latex`, `lang_summary`,
+  `lang_eval_to_latex`). Exposed natively in the npm addon
+  (`langEval`, `jEval`, `kEval`, `kvmDisassemble`, …); JSR ships the
+  formatting subset (`escapeLatex`, `langValueToLatex`, `LangValue`).
+- **Math stack**: `align`/`equation` environments, `\dfrac`/`\tfrac`,
+  `\overbrace`/`\underbrace`, `\operatorname` + font variants,
+  `\overset`/`\underset`/`\substack`, limits (`\lim`, `\sum`), primes,
+  `\neq`, new KaTeX error kinds + `validate_katex`, MathML
+  `mstyle/merror/menclose/munderover` and the **`latex_to_mathml()` /
+  `mathml_to_latex()`** converters, escape commands (`\% \& \_ \# \{ \}`
+  `\texttt` `\textbackslash` …).
+- **Core / scene**: Manim color constants (`BLUE_C` …, `interpolate_color`),
+  new mobjects (arrow, brace, ellipse, annulus, sector, star, regular
+  polygon, angle), `NumberLine`/`Axes` (c2p/p2c/plot), `parametric_function`,
+  `simpson_integral`, `ValueTracker` + updater system, new animations
+  (`GrowFromCenter`, `SpinInFromNothing`, `FadeTransform`, `ApplyMatrix`,
+  `MoveAlongPath`, `WiggleOutThenIn`, `MoveCamera`), `SceneCamera`,
+  `play_with`/`wait`/`clear`.
 
 ## Rust workspace
 
 - **remanim-core** — vector geometry, mobjects, Bézier utilities, rate functions, 3D system
-- **remanim-math** — LaTeX-subset, KaTeX errors, MathML, matrices, text layout, font API, external LaTeX
-- **remanim-render** — raster renderer (2D + 3D projection) and FFmpeg-backed video writer
-- **remanim-scene** — scene graph, windowed animation timeline, morph engine
+- **remanim-math** — LaTeX-subset, KaTeX errors, MathML, matrices, text layout, font API, external LaTeX, MathML↔LaTeX converters
+- **remanim-render** — raster renderer (2D + 3D projection), FFmpeg-backed video writer, photo exporter, GPU backends (feature-gated)
+- **remanim-scene** — scene graph, windowed animation timeline, morph engine, updaters
+- **remanim-lang** — math-language interpreters (Haskell/J/K/Lean/Pascal/Perl) + K compiler/VM
 - **remanim-cli** — command-line application
 
 ```sh
@@ -48,6 +62,10 @@ cargo run -p remanim-cli -- orbit out.mp4 # kamera orbit mengelilingi sphere
 cargo run -p remanim-cli -- morph out.mp4 # morph rectangle -> circle (3s)
 cargo run -p remanim-cli -- matrix        # demo matriks/cases/determinan
 cargo run -p remanim-cli -- font "DejaVu Sans" "Halo"
+cargo run -p remanim-cli -- lang j "+/ 1 2 3"    # evaluator bahasa matematika
+cargo run -p remanim-cli -- lang k --latex "{x*x}' 1 2 3"  # hasil -> LaTeX
+cargo run -p remanim-cli -- kdis "{x+y}[3;4]"    # listing bytecode K
+cargo run -p remanim-cli -- langdemo out.png     # demo visual hasil beberapa bahasa
 ```
 
 ## JavaScript API
@@ -72,6 +90,8 @@ portable surface plus pure-TS 3D/structure helpers.
 | `alignCurveCount` (morph helper) | Yes | Yes |
 | `latexGlyphCount` / `mathmlGlyphCount` | Yes | `latexGlyphCount` |
 | `latexMatrixInfo` / `mathmlMatrixInfo` | `latexMatrixInfo` | Both |
+| Math-language evaluators (`langEval`, `jEval`, `kEval`, …) | Yes (native `remanim-lang`) | Formatting only (`escapeLatex`, `langValueToLatex`, `LANGUAGES`, `LangValue`) |
+| K bytecode introspection (`kvmDisassemble`, `kvmOpCount`) | Yes | — |
 | Rust Scene / MathText / RasterRenderer / VideoWriter / FontStack | No | No |
 
 ## Install

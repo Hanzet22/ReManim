@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const r = require('../index.js');
-assert.equal(r.version(), '1.0.2');
+assert.equal(r.version(), '1.0.3');
 assert.equal(r.lineLength(0,0,0,3,4,0), 5);
 assert.equal(r.circleCurveCount(1), 8);
 assert.deepEqual(r.cubicBezierPoint(0,0,0, 1,0,0, 1,1,0, 2,1,0, 0.5), [1,0.5,0]);
@@ -43,5 +43,31 @@ if (typeof r.latexGlyphCount === 'function') {
   const info = r.latexMatrixInfo('\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}');
   assert.deepEqual(info, [2, 2, 2]);
   assert.throws(() => r.latexGlyphCount('\\boguscmd'));
+}
+// v1.0.3 — evaluator bahasa matematika + introspeksi bytecode K (guarded)
+if (typeof r.langEval === 'function') {
+  assert.ok(Array.isArray(r.langLanguages()));
+  assert.ok(r.langLanguages().includes('k'), 'daftar bahasa berisi k');
+  assert.equal(r.langLanguages().length, 6);
+  assert.equal(r.jEval('+/ 1 2 3'), '6');           // Int(6)
+  assert.equal(r.kEval('{x*y}[3;4]'), '12');        // jalur kompilator + VM
+  assert.equal(r.haskellEval('1 + 2'), '3');
+  assert.equal(r.pascalEval('begin write(2 + 3); end.'), '5');
+  assert.equal(r.perlEval('1.5 + 1'), '2.5');
+  assert.equal(r.leanEval('#eval 2 + 2'), '4');     // Nat arithmetic ala Lean
+  assert.equal(r.langEval('j', '1 2 3'), '[1 2 3]'); // Display List
+  assert.equal(r.langEvalSummary('pascal', 'begin write(2 + 3); end.'), 'pascal: 5');
+  assert.equal(r.langEvalLatex('haskell', '1 + 2'), '3');
+  assert.equal(r.langEvalLatex('j', '1 2 3'), '\\begin{pmatrix} 1 & 2 & 3 \\end{pmatrix}');
+  // bahasa tidak dikenal -> Error napi dengan daftar pilihan
+  assert.throws(() => r.langEval('cobol', '1'), /unknown language/);
+  assert.throws(() => r.haskellEval('1 +'), /haskell/);
+}
+if (typeof r.kvmDisassemble === 'function') {
+  const listing = r.kvmDisassemble('a: 5\nf: {x*a}\nf 3');
+  assert.ok(listing.includes('PushConst'), 'listing berisi PushConst');
+  assert.ok(listing.includes('Return'), 'listing berisi Return');
+  assert.ok(r.kvmOpCount('1+2*3') > 3);
+  assert.throws(() => r.kvmDisassemble('(+'), /K compile/);
 }
 console.log('ReManim npm API smoke tests passed');
