@@ -443,7 +443,7 @@ impl Kvm {
         {
             let top = scopes.last_mut().unwrap();
             let params = &self.bc_at(prog, path).params;
-            for (p, a) in params.iter().zip(args.into_iter()) {
+            for (p, a) in params.iter().zip(args) {
                 top.insert(p.clone(), a);
             }
         }
@@ -542,7 +542,7 @@ impl Kvm {
                     // bind params
                     let fparams = self.bc_at(prog, &cur_path).params.clone();
                     let mut local = std::collections::HashMap::new();
-                    for (p, a) in fparams.iter().zip(sub_args.into_iter()) {
+                    for (p, a) in fparams.iter().zip(sub_args) {
                         local.insert(p.clone(), a);
                     }
                     scopes.push(local);
@@ -579,7 +579,7 @@ impl Kvm {
                             let fparams =
                                 self.bc_at(prog, &cur_path).params.clone();
                             let mut local = std::collections::HashMap::new();
-                            for (p, a) in fparams.iter().zip(args_v.into_iter()) {
+                            for (p, a) in fparams.iter().zip(args_v) {
                                 local.insert(p.clone(), a);
                             }
                             scopes.push(local);
@@ -621,7 +621,7 @@ impl Kvm {
                                 return Err(kerr("length error: each", 0, 0));
                             }
                             let mut out = Vec::with_capacity(xs.len());
-                            for (a, b) in xs.into_iter().zip(ys.into_iter()) {
+                            for (a, b) in xs.into_iter().zip(ys) {
                                 out.push(self.call_callable(
                                     prog, &cur_path, &callable, vec![a, b], global, steps,
                                 )?);
@@ -779,7 +779,7 @@ impl Kvm {
     ) -> Result<LangValue, LangError> {
         match callable {
             LangValue::Func(s) if s.starts_with("lambda:") => {
-                let fpath = parse_lambda_path(&s)?;
+                let fpath = parse_lambda_path(s)?;
                 self.exec(prog, &fpath, args, global, steps)
             }
             LangValue::Func(s) if s.starts_with("prim:") => {
@@ -1002,8 +1002,7 @@ fn k_take(n: i64, data: &LangValue) -> Result<LangValue, LangError> {
         if k <= len as usize {
             src[(len as usize - k)..].to_vec()
         } else {
-            let mut v: Vec<LangValue> = std::iter::repeat(LangValue::Int(0))
-                .take(k - len as usize)
+            let mut v: Vec<LangValue> = std::iter::repeat_n(LangValue::Int(0), k - len as usize)
                 .collect();
             v.extend(src);
             v
@@ -1250,6 +1249,7 @@ fn monop(prog: &KBytecode, path: &[usize], op: Op, x: LangValue) -> Result<LangV
     }
 }
 
+#[allow(clippy::too_many_arguments)] // VM step loop butuh konteks lengkap
 fn dyop(
     prog: &KBytecode,
     path: &[usize],
@@ -1428,7 +1428,7 @@ pub fn disassemble(prog: &KBytecode) -> String {
                     .unwrap_or_default(),
                 _ => String::new(),
             };
-            out.push_str(&format!("  {i:04} {op:?} {extra}\n").trim_end().to_string());
+            out.push_str(format!("  {i:04} {op:?} {extra}\n").trim_end());
             out.push('\n');
         }
         for (i, f) in bc.funcs.iter().enumerate() {

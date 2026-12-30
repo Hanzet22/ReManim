@@ -702,7 +702,7 @@ impl Parser {
             Tok::Ident(w) if w == "boolean" || w == "bool" => Ok(Type::Boolean),
             Tok::Ident(w) if w == "string" || w == "char" || w == "ansistring" => Ok(Type::Str),
             _ => Err(err(
-                format!("tipe tidak dikenal (pakai integer/real/boolean/string)"),
+                "tipe tidak dikenal (pakai integer/real/boolean/string)".to_string(),
                 t.line,
                 t.pos,
             )),
@@ -991,8 +991,8 @@ impl Parser {
                         Ok(Stmt::Assign { line, name, expr })
                     } else {
                         let args = if self.eat_sym("(") {
-                            let a = self.parse_arglist()?;
-                            a
+                            
+                            self.parse_arglist()?
                         } else {
                             Vec::new()
                         };
@@ -1023,19 +1023,14 @@ impl Parser {
     // ---- ekspresi ----
     fn parse_expr(&mut self) -> Result<Expr, LangError> {
         let mut lhs = self.parse_simple()?;
-        loop {
-            let op = match self.peek() {
-                Some(Token {
-                    tok: Tok::Sym(s), ..
-                }) => match s.as_str() {
-                    "=" => BinOp::Eq,
-                    "<>" => BinOp::Ne,
-                    "<" => BinOp::Lt,
-                    "<=" => BinOp::Le,
-                    ">" => BinOp::Gt,
-                    ">=" => BinOp::Ge,
-                    _ => break,
-                },
+        while let Some(Token { tok: Tok::Sym(s), .. }) = self.peek().cloned() {
+            let op = match s.as_str() {
+                "=" => BinOp::Eq,
+                "<>" => BinOp::Ne,
+                "<" => BinOp::Lt,
+                "<=" => BinOp::Le,
+                ">" => BinOp::Gt,
+                ">=" => BinOp::Ge,
                 _ => break,
             };
             let line = self.line();
@@ -1656,7 +1651,7 @@ impl Interp {
         }
         let mut frame = Frame::new();
         // bind parameter by-value (param `var` hanya lewat statement-call)
-        for (p, v) in r.params.iter().zip(vals.into_iter()) {
+        for (p, v) in r.params.iter().zip(vals) {
             let cv = match self.coerce(v, p.ty) {
                 Ok(cv) => cv,
                 Err(m) => return Err(self.err(format!("argumen '{}': {m}", p.name), line, 0)),
