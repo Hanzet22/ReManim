@@ -1,6 +1,6 @@
 {
   "name": "@hg-base-org/remanim",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Native Node.js geometry and animation primitives for the ReManim Rust engine",
   "keywords": ["remanim", "manim", "animation", "math", "latex", "katex", "mathml", "bezier", "3d", "geometry", "haskell", "apl", "k-language", "lean", "pascal", "perl"],
   "license": "AGPL-3.0-only",

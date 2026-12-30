@@ -12,8 +12,8 @@ name = "remanim"
 path = "src/main.rs"
 
 [dependencies]
-remanim-core = { version = "1.0.4", path = "../remanim-core" }
-remanim-math = { version = "1.0.4", path = "../remanim-math" }
-remanim-render = { version = "1.0.4", path = "../remanim-render" }
-remanim-scene = { version = "1.0.4", path = "../remanim-scene" }
-remanim-lang = { version = "1.0.4", path = "../remanim-lang" }
+remanim-core = { version = "1.0.5", path = "../remanim-core" }
+remanim-math = { version = "1.0.5", path = "../remanim-math" }
+remanim-render = { version = "1.0.5", path = "../remanim-render" }
+remanim-scene = { version = "1.0.5", path = "../remanim-scene" }
+remanim-lang = { version = "1.0.5", path = "../remanim-lang" }
