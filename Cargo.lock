@@ -441,7 +441,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remanim-cli"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "remanim-core",
  "remanim-lang",
@@ -452,18 +452,18 @@ dependencies = [
 
 [[package]]
 name = "remanim-core"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "glam",
 ]
 
 [[package]]
 name = "remanim-lang"
-version = "1.0.4"
+version = "1.0.5"
 
 [[package]]
 name = "remanim-math"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "owned_ttf_parser",
  "remanim-core",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "remanim-node"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "napi",
  "napi-derive",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "remanim-render"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "ash",
  "glow",
@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "remanim-scene"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "remanim-core",
 ]

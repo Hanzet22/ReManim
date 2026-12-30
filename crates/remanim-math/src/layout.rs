@@ -149,10 +149,8 @@ fn lay(
             for child in items {
                 // spasi di sekitar operator/relasi (kecuali di awal)
                 let cur_class = child.class_first();
-                if !first {
-                    if needs_space(prev_class, cur_class) {
-                        cursor += ctx.op_space() * size;
-                    }
+                if !first && needs_space(prev_class, cur_class) {
+                    cursor += ctx.op_space() * size;
                 }
                 let (w, a, d) = lay(child, font, size, ctx, out, cursor, y);
                 cursor += w;
@@ -416,117 +414,18 @@ fn lay(
             }
         }
         MathNode::Matrix { rows, delim } => {
-            let row_gap = 0.18 * size;
-            let col_gap = 0.30 * size;
-            // layout semua cell
-            let cell_layouts: Vec<Vec<Layout>> = rows
-                .iter()
-                .map(|r| r.iter().map(|c| sub_layout(c, font, size, ctx)).collect())
-                .collect();
-            let n_rows = cell_layouts.len().max(1);
-            let n_cols = cell_layouts.iter().map(|cl| cl.len()).max().unwrap_or(1);
-            let col_w: Vec<f32> = (0..n_cols)
-                .map(|j| {
-                    cell_layouts
-                        .iter()
-                        .map(|cl| cl.get(j).map(|l| l.width).unwrap_or(0.0))
-                        .fold(0.0f32, f32::max)
-                })
-                .collect();
-            let row_h: Vec<f32> = cell_layouts
-                .iter()
-                .map(|cl| {
-                    cl.iter()
-                        .map(|l| l.ascent + l.descent)
-                        .fold(0.0f32, f32::max)
-                })
-                .collect();
-            let inner_w = col_w.iter().sum::<f32>() + col_gap * (n_cols as f32 - 1.0).max(0.0);
-            let total_h = row_h.iter().sum::<f32>() + row_gap * (n_rows as f32 - 1.0).max(0.0);
-            // delimiter kiri & kanan
-            let (has_left, has_right) = match delim {
-                crate::node::MatrixDelim::None => (false, false),
-                crate::node::MatrixDelim::Cases => (true, false),
-                _ => (true, true),
-            };
-            let pad = 0.26 * size;
-            let left_pad = if has_left { pad } else { 0.0 };
-            let right_pad = if has_right { pad } else { 0.0 };
-            // axis TeX ~ 0.28 em di atas baseline — matriks ter-center di situ
-            let axis = y + 0.28 * size;
-            let top_y = axis + total_h / 2.0;
-            let bottom_y = axis - total_h / 2.0;
-            // baris pertama di ATAS: band berjalan dari top_y ke bawah
-            let mut band_top = top_y;
-            for (i, row_cells) in cell_layouts.iter().enumerate() {
-                let band_bottom = band_top - row_h[i];
-                for (j, cl) in row_cells.iter().enumerate() {
-                    let cell_x = x + left_pad + col_w[..j].iter().sum::<f32>() + j as f32 * col_gap;
-                    let cx = cell_x + (col_w[j] - cl.width) / 2.0;
-                    let cy = band_bottom + (row_h[i] - (cl.ascent + cl.descent)) / 2.0 + cl.ascent;
-                    append_layout(out, cl, cx, cy);
-                }
-                band_top = band_bottom - row_gap;
-            }
-            // gambar delimiter
-            let tick = 0.10 * size;
-            let (bottom, top) = (bottom_y, top_y);
-            match delim {
-                crate::node::MatrixDelim::None => {}
-                crate::node::MatrixDelim::Paren => {
-                    out.push(LayoutElem::Paren {
-                        x,
-                        y: bottom,
-                        h: total_h,
-                        left: true,
-                    });
-                    out.push(LayoutElem::Paren {
-                        x: x + left_pad + inner_w,
-                        y: bottom,
-                        h: total_h,
-                        left: false,
-                    });
-                }
-                crate::node::MatrixDelim::Bracket => {
-                    out.push(bracket_polyline(x, bottom, total_h, tick, true));
-                    out.push(bracket_polyline(
-                        x + left_pad + inner_w,
-                        bottom,
-                        total_h,
-                        tick,
-                        false,
-                    ));
-                }
-                crate::node::MatrixDelim::Brace => {
-                    out.push(brace_polyline(x, bottom, total_h, tick, true));
-                    out.push(brace_polyline(
-                        x + left_pad + inner_w,
-                        bottom,
-                        total_h,
-                        tick,
-                        false,
-                    ));
-                }
-                crate::node::MatrixDelim::Cases => {
-                    out.push(brace_polyline(x, bottom, total_h, tick, true));
-                }
-                crate::node::MatrixDelim::Bar => {
-                    out.push(LayoutElem::Polyline {
-                        pts: vec![(x, bottom), (x, top)],
-                        thickness: 0.05 * size,
-                    });
-                    out.push(LayoutElem::Polyline {
-                        pts: vec![
-                            (x + left_pad + inner_w, bottom),
-                            (x + left_pad + inner_w, top),
-                        ],
-                        thickness: 0.05 * size,
-                    });
-                }
-            }
-            let ascent = (top - y).max(font.ascent() * size * 0.8);
-            let descent = (y - bottom).max(0.0);
-            (left_pad + inner_w + right_pad, ascent, descent)
+            // Matrix (LaTeX environment): sel ter-center per kolom &
+            // per baris — perilaku bawaan lay_grid.
+            lay_grid(rows, *delim, &[], &[], font, size, ctx, out, x, y)
+        }
+        MathNode::Table {
+            rows,
+            delim,
+            colalign,
+            rowalign,
+        } => {
+            // mtable@columnalign/rowalign MathML: perataan sel eksplisit.
+            lay_grid(rows, *delim, colalign, rowalign, font, size, ctx, out, x, y)
         }
         MathNode::Style { body, display } => {
             // \displaystyle / \textstyle: ubah konteks untuk sisanya
@@ -817,6 +716,165 @@ fn lay(
             )
         }
     }
+}
+
+/// Layout grid tabel (Matrix & Table): sel diatur per kolom dengan
+/// lebar kolom seragam (max lebar cell) dan band per baris. `colalign`/
+/// `rowalign` mengatur perataan sel dalam kolom/band-nya; daftar kosong
+/// atau lebih pendek dari jumlah kolom/baris berarti nilai TERAKHIR
+/// diulang (kosong = semua center, perilaku Matrix bawaan).
+///
+/// RowAlign::Baseline fallback ke Center — band layout tidak menyimpan
+/// info baseline antar cell (approximasi terdokumentasi).
+#[allow(clippy::too_many_arguments)]
+fn lay_grid(
+    rows: &[Vec<MathNode>],
+    delim: crate::node::MatrixDelim,
+    colalign: &[crate::node::ColAlign],
+    rowalign: &[crate::node::RowAlign],
+    font: &dyn GlyphFont,
+    size: f32,
+    ctx: Ctx,
+    out: &mut Vec<LayoutElem>,
+    x: f32,
+    y: f32,
+) -> (f32, f32, f32) {
+    use crate::node::ColAlign;
+    use crate::node::RowAlign;
+    let col_at = |j: usize| -> ColAlign {
+        if colalign.is_empty() {
+            ColAlign::Center
+        } else {
+            colalign[j.min(colalign.len() - 1)]
+        }
+    };
+    let row_at = |i: usize| -> RowAlign {
+        if rowalign.is_empty() {
+            RowAlign::Center
+        } else {
+            rowalign[i.min(rowalign.len() - 1)]
+        }
+    };
+    let row_gap = 0.18 * size;
+    let col_gap = 0.30 * size;
+    // layout semua cell
+    let cell_layouts: Vec<Vec<Layout>> = rows
+        .iter()
+        .map(|r| r.iter().map(|c| sub_layout(c, font, size, ctx)).collect())
+        .collect();
+    let n_rows = cell_layouts.len().max(1);
+    let n_cols = cell_layouts.iter().map(|cl| cl.len()).max().unwrap_or(1);
+    let col_w: Vec<f32> = (0..n_cols)
+        .map(|j| {
+            cell_layouts
+                .iter()
+                .map(|cl| cl.get(j).map(|l| l.width).unwrap_or(0.0))
+                .fold(0.0f32, f32::max)
+        })
+        .collect();
+    let row_h: Vec<f32> = cell_layouts
+        .iter()
+        .map(|cl| {
+            cl.iter()
+                .map(|l| l.ascent + l.descent)
+                .fold(0.0f32, f32::max)
+        })
+        .collect();
+    let inner_w = col_w.iter().sum::<f32>() + col_gap * (n_cols as f32 - 1.0).max(0.0);
+    let total_h = row_h.iter().sum::<f32>() + row_gap * (n_rows as f32 - 1.0).max(0.0);
+    // delimiter kiri & kanan
+    let (has_left, has_right) = match delim {
+        crate::node::MatrixDelim::None => (false, false),
+        crate::node::MatrixDelim::Cases => (true, false),
+        _ => (true, true),
+    };
+    let pad = 0.26 * size;
+    let left_pad = if has_left { pad } else { 0.0 };
+    let right_pad = if has_right { pad } else { 0.0 };
+    // axis TeX ~ 0.28 em di atas baseline — matriks ter-center di situ
+    let axis = y + 0.28 * size;
+    let top_y = axis + total_h / 2.0;
+    let bottom_y = axis - total_h / 2.0;
+    // baris pertama di ATAS: band berjalan dari top_y ke bawah
+    let mut band_top = top_y;
+    for (i, row_cells) in cell_layouts.iter().enumerate() {
+        let band_bottom = band_top - row_h[i];
+        for (j, cl) in row_cells.iter().enumerate() {
+            let cell_x = x + left_pad + col_w[..j].iter().sum::<f32>() + j as f32 * col_gap;
+            let cx = match col_at(j) {
+                ColAlign::Left => cell_x,
+                ColAlign::Center => cell_x + (col_w[j] - cl.width) / 2.0,
+                ColAlign::Right => cell_x + col_w[j] - cl.width,
+            };
+            let cy = match row_at(i) {
+                RowAlign::Top => band_top - cl.ascent,
+                RowAlign::Bottom => band_bottom + cl.descent,
+                // Center & Baseline (fallback): ter-center pada band
+                _ => band_bottom + (row_h[i] - (cl.ascent + cl.descent)) / 2.0 + cl.ascent,
+            };
+            append_layout(out, cl, cx, cy);
+        }
+        band_top = band_bottom - row_gap;
+    }
+    // gambar delimiter
+    let tick = 0.10 * size;
+    let (bottom, top) = (bottom_y, top_y);
+    match delim {
+        crate::node::MatrixDelim::None => {}
+        crate::node::MatrixDelim::Paren => {
+            out.push(LayoutElem::Paren {
+                x,
+                y: bottom,
+                h: total_h,
+                left: true,
+            });
+            out.push(LayoutElem::Paren {
+                x: x + left_pad + inner_w,
+                y: bottom,
+                h: total_h,
+                left: false,
+            });
+        }
+        crate::node::MatrixDelim::Bracket => {
+            out.push(bracket_polyline(x, bottom, total_h, tick, true));
+            out.push(bracket_polyline(
+                x + left_pad + inner_w,
+                bottom,
+                total_h,
+                tick,
+                false,
+            ));
+        }
+        crate::node::MatrixDelim::Brace => {
+            out.push(brace_polyline(x, bottom, total_h, tick, true));
+            out.push(brace_polyline(
+                x + left_pad + inner_w,
+                bottom,
+                total_h,
+                tick,
+                false,
+            ));
+        }
+        crate::node::MatrixDelim::Cases => {
+            out.push(brace_polyline(x, bottom, total_h, tick, true));
+        }
+        crate::node::MatrixDelim::Bar => {
+            out.push(LayoutElem::Polyline {
+                pts: vec![(x, bottom), (x, top)],
+                thickness: 0.05 * size,
+            });
+            out.push(LayoutElem::Polyline {
+                pts: vec![
+                    (x + left_pad + inner_w, bottom),
+                    (x + left_pad + inner_w, top),
+                ],
+                thickness: 0.05 * size,
+            });
+        }
+    }
+    let ascent = (top - y).max(font.ascent() * size * 0.8);
+    let descent = (y - bottom).max(0.0);
+    (left_pad + inner_w + right_pad, ascent, descent)
 }
 
 /// Poliline kurung siku `[` (left) atau `]` (right).
@@ -1512,7 +1570,7 @@ mod tests {
             .unwrap();
         assert_eq!(pts_notch, 6, "box-notch = 6 titik (sudut terpotong)");
         // enclose lebih lebar dari base (padding)
-        let base = layout(&*body(), &f, 1.0);
+        let base = layout(&body(), &f, 1.0);
         assert!(b.width > base.width);
     }
 
@@ -1600,7 +1658,7 @@ mod tests {
             })
             .collect();
         assert!(italics.iter().all(|i| !i), "mathbf upright");
-        assert!(bold.width > layout(&*letter_x(), &f, 1.0).width, "bold lebih lebar");
+        assert!(bold.width > layout(&letter_x(), &f, 1.0).width, "bold lebih lebar");
         // italic eksplisit
         let it = layout(
             &MathNode::Font { body: letter_x(), variant: crate::node::MathVariant::Italic },
@@ -1624,7 +1682,7 @@ mod tests {
             .collect();
         assert_eq!(flags, vec![false], "mathrm upright");
         // default math: huruf tetap italic
-        let plain = layout(&*letter_x(), &f, 1.0);
+        let plain = layout(&letter_x(), &f, 1.0);
         let flags2: Vec<bool> = plain
             .elems
             .iter()
@@ -1867,6 +1925,188 @@ mod tests {
             &f,
             1.0,
         );
-        assert!(ld.width > layout(&*body(), &f, 1.0).width);
+        assert!(ld.width > layout(&body(), &f, 1.0).width);
+    }
+
+    // ------------------------------------------------------------------
+    // mfrac linethickness / mspace / mtable align — v1.0.5
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn frac_linethickness_zero_has_no_rule() {
+        let f = BuiltinStrokeFont;
+        // mfrac linethickness="0" -> Stack tanpa bar: TIDAK ada Rule
+        let barless = first_node(
+            "<math><mfrac linethickness=\"0\"><mn>1</mn><mn>2</mn></mfrac></math>",
+        );
+        let l0 = layout(&barless, &f, 1.0);
+        assert_eq!(
+            l0.elems
+                .iter()
+                .filter(|e| matches!(e, LayoutElem::Rule { .. }))
+                .count(),
+            0,
+            "linethickness 0: tanpa fraction rule"
+        );
+        assert_eq!(l0.glyph_count(), 2, "num & den tetap digambar");
+        // mfrac default -> Frac dengan 1 rule (regresi)
+        let default_frac =
+            first_node("<math><mfrac><mn>1</mn><mn>2</mn></mfrac></math>");
+        let l1 = layout(&default_frac, &f, 1.0);
+        assert_eq!(
+            l1.elems
+                .iter()
+                .filter(|e| matches!(e, LayoutElem::Rule { .. }))
+                .count(),
+            1,
+            "mfrac default: 1 rule (bar)"
+        );
+    }
+
+    #[test]
+    fn mspace_scene_width() {
+        let f = BuiltinStrokeFont;
+        // lebar Space = em * size (unit scene). Pada pipeline default
+        // (pipeline::DEFAULT_FONT_SIZE = 0.6): width="1em" = 0.6 unit
+        // scene di frame Manim.
+        let s = layout(&MathNode::Space(1.0), &f, 0.6);
+        assert!((s.width - 0.6).abs() < 1e-6, "1em @0.6: {}", s.width);
+        let s2 = layout(&MathNode::Space(0.5), &f, 1.0);
+        assert!((s2.width - 0.5).abs() < 1e-6, "0.5em @1.0: {}", s2.width);
+    }
+
+    #[test]
+    fn negative_space_narrows_row() {
+        let f = BuiltinStrokeFont;
+        let a = || MathNode::Symbol {
+            ch: 'a',
+            class: SymbolClass::Letter,
+        };
+        let plain = layout(&MathNode::Row(vec![a(), a()]), &f, 1.0);
+        let kerned = layout(
+            &MathNode::Row(vec![a(), MathNode::Space(-0.5), a()]),
+            &f,
+            1.0,
+        );
+        // lebar berkurang tepat 0.5em
+        assert!((kerned.width - plain.width + 0.5).abs() < 1e-5);
+        // glyph kedua bergeser mundur melewati lebar glyph pertama
+        let xs: Vec<f32> = kerned
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { x, .. } => Some(*x),
+                _ => None,
+            })
+            .collect();
+        assert!(xs[1] < xs[0] + f.advance('a') + 1e-6, "xs = {xs:?}");
+    }
+
+    #[test]
+    fn table_columnalign_positions() {
+        let f = BuiltinStrokeFont;
+        let glyphs_x = |l: &Layout| -> Vec<f32> {
+            l.elems
+                .iter()
+                .filter_map(|e| match e {
+                    LayoutElem::Glyph { x, .. } => Some(*x),
+                    _ => None,
+                })
+                .collect()
+        };
+        let ml = |align: &str| {
+            format!(
+                "<math><mtable columnalign=\"{align}\"><mtr><mtd><mn>1</mn></mtd></mtr>\
+                 <mtr><mtd><mn>333</mn></mtd></mtr></mtable></math>"
+            )
+        };
+        // left: kedua glyph mulai di tepi kiri kolom (x=0)
+        let left = layout(&first_node(&ml("left")), &f, 1.0);
+        let xs_left = glyphs_x(&left);
+        assert!(
+            xs_left[0].abs() < 1e-5 && xs_left[1].abs() < 1e-5,
+            "left: {xs_left:?}"
+        );
+        // center (default): glyph pendek ter-center (x > 0), glyph
+        // selebar kolom di x=0
+        let center = layout(&first_node(&ml("center")), &f, 1.0);
+        let xs_center = glyphs_x(&center);
+        assert!(xs_center[1].abs() < 1e-5, "center lebar: {xs_center:?}");
+        assert!(xs_center[0] > 0.05, "center pendek: {xs_center:?}");
+        // right: tepi kanan kedua glyph sejajar
+        let right = layout(&first_node(&ml("right")), &f, 1.0);
+        let xs_right = glyphs_x(&right);
+        let w1 = f.advance('1');
+        let w3 = f.advance('3') * 3.0;
+        assert!(
+            ((xs_right[0] + w1) - (xs_right[1] + w3)).abs() < 1e-5,
+            "right: {xs_right:?}"
+        );
+        assert!(xs_right[0] > 0.05, "right pendek: {xs_right:?}");
+        // satu nilai berlaku untuk semua kolom berikutnya (repeat last)
+        let ml2 = "<math><mtable columnalign=\"right\"><mtr><mtd><mn>1</mn></mtd>\
+                   <mtd><mn>2</mn></mtd></mtr><mtr><mtd><mn>333</mn></mtd>\
+                   <mtd><mn>44</mn></mtd></mtr></mtable></math>";
+        let l2 = layout(&first_node(ml2), &f, 1.0);
+        let xs2 = glyphs_x(&l2);
+        // 7 glyph urut baris-major: [r0: '1','2'; r1: '3','3','3','4','4']
+        // kolom 0: tepi kanan '1' vs '333' sejajar
+        assert!(
+            ((xs2[0] + f.advance('1')) - (xs2[4] + f.advance('3'))).abs() < 1e-5,
+            "kolom 0 right: {xs2:?}"
+        );
+        // kolom 1 juga right (nilai terakhir diulang): '2' vs '44'
+        assert!(
+            ((xs2[1] + f.advance('2')) - (xs2[6] + f.advance('4'))).abs() < 1e-5,
+            "kolom 1 right (repeat last): {xs2:?}"
+        );
+    }
+
+    #[test]
+    fn table_rowalign_positions() {
+        let f = BuiltinStrokeFont;
+        // satu baris dua sel: frac 1/2 (tinggi) & digit 9 (pendek)
+        let ml = |align: &str| {
+            format!(
+                "<math><mtable rowalign=\"{align}\"><mtr>\
+                 <mtd><mfrac><mn>1</mn><mn>2</mn></mfrac></mtd>\
+                 <mtd><mn>9</mn></mtd></mtr></mtable></math>"
+            )
+        };
+        let glyph_y = |l: &Layout, ch: char| -> f32 {
+            l.elems
+                .iter()
+                .find_map(|e| match e {
+                    LayoutElem::Glyph { ch: c, y, .. } if *c == ch => Some(*y),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // top: baseline digit 9 == baseline num frac (kedua tepi atas di
+        // band top, ascent glyph sama-sama font.ascent())
+        let top = layout(&first_node(&ml("top")), &f, 1.0);
+        assert!(
+            (glyph_y(&top, '9') - glyph_y(&top, '1')).abs() < 1e-5,
+            "top: tepi atas 9 & frac sejajar"
+        );
+        // bottom: baseline digit 9 == baseline den frac (tepi bawah
+        // sejajar di band bottom, descent glyph sama)
+        let bottom = layout(&first_node(&ml("bottom")), &f, 1.0);
+        assert!(
+            (glyph_y(&bottom, '9') - glyph_y(&bottom, '2')).abs() < 1e-5,
+            "bottom: tepi bawah 9 & frac sejajar"
+        );
+        assert!(
+            glyph_y(&top, '9') > glyph_y(&bottom, '9'),
+            "top harus lebih tinggi dari bottom"
+        );
+        // center (default): di antara keduanya
+        let center = layout(&first_node(&ml("center")), &f, 1.0);
+        let (yt, yc, yb) = (
+            glyph_y(&top, '9'),
+            glyph_y(&center, '9'),
+            glyph_y(&bottom, '9'),
+        );
+        assert!(yc > yb && yc < yt, "center di antara: {yt} {yc} {yb}");
     }
 }

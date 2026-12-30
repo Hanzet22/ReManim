@@ -40,6 +40,7 @@ fn bezier_point(p: [[f64; 3]; 4], t: f64) -> Vec<f64> {
         .collect()
 }
 #[napi]
+#[allow(clippy::too_many_arguments)] // API JS: 12 koordinat flat
 pub fn cubic_bezier_point(
     p0x: f64,
     p0y: f64,
@@ -66,6 +67,7 @@ pub fn cubic_bezier_point(
     )
 }
 #[napi]
+#[allow(clippy::too_many_arguments)] // API JS: 12 koordinat flat
 pub fn cubic_bezier_tangent(
     p0x: f64,
     p0y: f64,
@@ -195,6 +197,7 @@ pub fn lagged_start_times(count: i32, lag_ratio: f64, run_time: f64) -> Result<V
 /// `Camera3D.project`). Mengembalikan `[sx, sy, depth]` — sx/sy unit
 /// scene siap render, depth = jarak ke dalam layar.
 #[napi]
+#[allow(clippy::too_many_arguments)] // API JS: 12 koordinat flat
 pub fn camera_project(
     theta: f64,
     phi: f64,
@@ -298,6 +301,18 @@ fn glyph_count_of(node: &remanim_math::MathNode) -> u32 {
                 + sup.as_ref().map(|n| glyph_count_of(n)).unwrap_or(0)
         }
         MathNode::Stack { rows } => rows.iter().map(glyph_count_of).sum(),
+        MathNode::Table { rows, delim, .. } => {
+            let cells: u32 = rows
+                .iter()
+                .map(|r| r.iter().map(glyph_count_of).sum::<u32>())
+                .sum();
+            let parens = match delim {
+                remanim_math::MatrixDelim::None => 0,
+                remanim_math::MatrixDelim::Cases => 1,
+                _ => 2,
+            };
+            cells + parens
+        }
         MathNode::Phantom { body, .. } => glyph_count_of(body),
         MathNode::Font { body, .. } => glyph_count_of(body),
         MathNode::Not { body } => glyph_count_of(body) + 1, // +1 slash

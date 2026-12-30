@@ -50,7 +50,7 @@ jobs:
       - name: Upload npm tarball
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: remanim-npm-1.0.4
+          name: remanim-npm-1.0.5
           path: packages/remanim-npm/*.tgz
           if-no-files-found: error
           retention-days: 14
@@ -66,3 +66,64 @@ jobs:
             exit 1
           fi
           npm stage publish --access public --provenance
+
+  # v1.0.5 — build lintas platform (artifact saja, tidak dipublish):
+  # binary native untuk macOS arm64/x64, Windows x64, dan Linux musl
+  # mengikuti rilis; publish tetap satu paket linux-gnu via job `stage`.
+  build-artifacts:
+    name: Build addon (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64-gnu
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            lib: libremanim_node.so
+          - name: linux-x64-musl
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            lib: libremanim_node.so
+          - name: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            lib: libremanim_node.dylib
+          - name: macos-x64
+            os: macos-13
+            target: x86_64-apple-darwin
+            lib: libremanim_node.dylib
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            lib: remanim_node.dll
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: .
+          key: ${{ matrix.name }}
+
+      - name: Build native addon (${{ matrix.target }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release -p remanim-node --target ${{ matrix.target }}
+          cp "target/${{ matrix.target }}/release/${{ matrix.lib }}" \
+             "remanim-node-${{ matrix.name }}-${{ matrix.lib }}"
+
+      - name: Upload platform artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: remanim-node-${{ matrix.name }}
+          path: remanim-node-${{ matrix.name }}-*
+          if-no-files-found: error
+          retention-days: 14

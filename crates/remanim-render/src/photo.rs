@@ -225,7 +225,7 @@ impl PhotoExporter {
 /// Alpha background < 1 diabaikan (dianggap warna penuh).
 fn rgba_to_rgb(data: &[u8], background: Rgba) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() / 4 * 3);
-    for px in data.chunks_exact(4) {
+    for px in data.as_chunks::<4>().0 {
         let a = px[3] as f32 / 255.0;
         let bg = [background.r, background.g, background.b];
         for (i, ch) in bg.iter().enumerate() {

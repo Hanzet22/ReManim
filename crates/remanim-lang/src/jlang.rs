@@ -33,8 +33,9 @@
 //! |         | `;`    | raze (buka 1 nesting)    | —                           |
 //! | banding | `= ~= < <= > >=` | —             | → `Bool` (0/1 di J asli)    |
 //! | adverb  | `/` insert (fold kanan), `\` prefix scan (`+/\`) & infix `n v\ y`, `~` reflexive (`v~ y = y v y`, diad `x v~ y = y v x`) |
-//! | konj    | `@` atop (monad `f(g y)`, diad `f(x g y)`), `&` bond (`n&f` / `f&n`), `u&v` compose |
-//! | train   | hook `(f g)` = `y f (g y)` / `x f (g y)`; fork `(f g h)` = `(f y) g (h y)` / `(x f y) g (x h y)`; train ≥4 dilipat gaya J
+//! | konj    | `@` atop (monad `f(g y)`, diad `f(x g y)`), `@:` alias `@`; `&` bond (`n&f` / `f&n`) & compose `u&v`; `&:` appose (monad `f(g y)`, diad `(g x) f (g y)`; bond noun tetap) |
+//! | ident   | `[` same (monad identitas; diad → `x`), `]` same (monad identitas; diad → `y`) |
+//! | train   | hook `(f g)` = `y f (g y)` / `x f (g y)`; fork `(f g h)` = `(f y) g (h y)` / `(x f y) g (x h y)`; train ≥4 dilipat gaya J; elemen boleh verb turunan adverb (`+/`), train kurung bersarang, atau `[`/`]` |
 //!
 //! ## Array rank-2
 //! Dyadic `$` reshape dengan shape 2 dimensi (`2 3 $ i. 6`) dan `i. 2 3`
@@ -45,7 +46,10 @@
 //!
 //! Deviasi kecil tambahan: rank > 2 tidak didukung (domain error); `n v\ y`
 //! hanya dengan noun kiri; `x |:` (permutasi sumbu) tidak ada; `#:` dengan
-//! base campuran tidak didukung; `$` matrix kosong kehilangan dim kolom. |
+//! base campuran tidak didukung; `$` matrix kosong kehilangan dim kolom;
+//! `[:` (cap) tidak didukung — pakai kurung atau `[`/`]`; `@:` identik `@`
+//! (rank tidak dimodelkan); `&:` diadik = appose `(g x) f (g y)`, bukan
+//! compose `x f (g y)` seperti `&`. |
 //!
 //! ## Semantik evaluasi
 //! - Tanpa precedence: semua verb *right-binding* — `3 * 4 + 5` = `3 * (4+5)` = 27.
@@ -103,6 +107,10 @@ pub enum JV {
     Transpose,
     /// `;` raze (buka satu tingkat nesting list).
     Raze,
+    /// `[` same: monad = identitas; diad = arg kiri.
+    Left,
+    /// `]` same: monad = identitas; diad = arg kanan.
+    Right,
 }
 
 impl JV {
@@ -147,6 +155,8 @@ impl JV {
             JV::AntiBase => "#:",
             JV::Transpose => "|:",
             JV::Raze => ";",
+            JV::Left => "[",
+            JV::Right => "]",
         }
     }
 }
@@ -166,6 +176,8 @@ pub enum JVerb {
     Atop(Box<JVerb>, Box<JVerb>),
     /// `f & g` compose (monad `f(g y)`, diad `x f (g y)`).
     Compose(Box<JVerb>, Box<JVerb>),
+    /// `f &: g` appose (monad `f(g y)`, diad `(g x) f (g y)`).
+    Appose(Box<JVerb>, Box<JVerb>),
     /// `n & f` bond arg kiri.
     BondL(LangValue, Box<JVerb>),
     /// `f & n` bond arg kanan.
@@ -188,6 +200,7 @@ impl JVerb {
             JVerb::Reflex(f) => format!("{}~", f.describe()),
             JVerb::Atop(f, g) => format!("{} @ {}", f.describe(), g.describe()),
             JVerb::Compose(f, g) => format!("{} & {}", f.describe(), g.describe()),
+            JVerb::Appose(f, g) => format!("{} &: {}", f.describe(), g.describe()),
             JVerb::BondL(n, f) => format!("({} & {})", n, f.describe()),
             JVerb::BondR(f, n) => format!("({} & {})", f.describe(), n),
             JVerb::Hook(f, g) => format!("({} {})", f.describe(), g.describe()),
@@ -211,6 +224,8 @@ enum Tok {
     Tilde,
     At,
     Amp,
+    /// `&:` appose (monad `f(g y)`; diad `f(x g y)`); bond noun tetap didukung.
+    AmpDot,
     LP,
     RP,
 }
@@ -325,6 +340,27 @@ fn lex_line(src: &str, line: usize) -> Result<Vec<Tokw>, LangError> {
                 ">=" => Some(JV::Ge),
                 ">:" => Some(JV::Inc),
                 "~=" => Some(JV::Ne),
+                "@:" => {
+                    // rank-free subset: `@:` identik `@`
+                    toks.push(Tokw {
+                        t: Tok::At,
+                        pos,
+                        line,
+                    });
+                    i += 2;
+                    prev_noun = false;
+                    continue;
+                }
+                "&:" => {
+                    toks.push(Tokw {
+                        t: Tok::AmpDot,
+                        pos,
+                        line,
+                    });
+                    i += 2;
+                    prev_noun = false;
+                    continue;
+                }
                 "=:" => {
                     toks.push(Tokw {
                         t: Tok::Assign,
@@ -368,6 +404,8 @@ fn lex_line(src: &str, line: usize) -> Result<Vec<Tokw>, LangError> {
             '\\' => Tok::Backslash,
             '@' => Tok::At,
             '&' => Tok::Amp,
+            '[' => Tok::Verb(JV::Left),
+            ']' => Tok::Verb(JV::Right),
             '(' => Tok::LP,
             ')' => Tok::RP,
             _ => {
@@ -424,6 +462,7 @@ fn cls_of(t: &Tok, env: &HashMap<String, EnvV>) -> Cls {
 ///    posisi argumen (di bawah noun atau di dasar stack);
 /// 2. diad `N V N` bila nx bukan verb;
 /// 3. monad `V N` bila nx bukan verb.
+///
 /// Ini menghasilkan right-binding tanpa precedence (`3 * 4 + 5` = 27).
 fn eval_tokens(toks: &[Tokw], env: &HashMap<String, EnvV>) -> Result<Item, LangError> {
     let mut pend: Vec<Item> = Vec::new();
@@ -561,6 +600,59 @@ fn eval_tokens(toks: &[Tokw], env: &HashMap<String, EnvV>) -> Result<Item, LangE
                     _ => {
                         return Err(jerr(
                             "syntax error: bad operands for &",
+                            rpos,
+                            rline,
+                        ))
+                    }
+                };
+                pend.push(Item::V(pair));
+                i += 1;
+            }
+            Tok::AmpDot => {
+                // `&:` appose: verb-verb (monad `f(g y)`, diad `(g x) f (g y)`),
+                // bond noun kiri/kanan tetap didukung.
+                let left = pend.pop().ok_or_else(|| {
+                    jerr("syntax error: &: needs a left operand", pos, line)
+                })?;
+                let right = toks.get(i + 1).ok_or_else(|| {
+                    jerr("syntax error: &: needs a right operand", pos, line)
+                })?;
+                let rpos = right.pos;
+                let rline = right.line;
+                let pair = match (&left, &right.t) {
+                    (Item::V(f), Tok::Verb(jv)) => {
+                        JVerb::Appose(Box::new(f.clone()), Box::new(JVerb::Prim(*jv)))
+                    }
+                    (Item::V(f), Tok::Name(s)) => match env.get(s) {
+                        Some(EnvV::V(d)) => JVerb::Appose(Box::new(f.clone()), Box::new(d.clone())),
+                        Some(EnvV::N(n)) => JVerb::BondR(Box::new(f.clone()), n.clone()),
+                        None => {
+                            return Err(jerr(
+                                format!("value error: {s} not defined"),
+                                rpos,
+                                rline,
+                            ))
+                        }
+                    },
+                    (Item::V(f), Tok::Num(n)) => {
+                        JVerb::BondR(Box::new(f.clone()), n.clone())
+                    }
+                    (Item::N(n), Tok::Verb(jv)) => {
+                        JVerb::BondL(n.clone(), Box::new(JVerb::Prim(*jv)))
+                    }
+                    (Item::N(n), Tok::Name(s)) => match env.get(s) {
+                        Some(EnvV::V(d)) => JVerb::BondL(n.clone(), Box::new(d.clone())),
+                        _ => {
+                            return Err(jerr(
+                                format!("syntax error: &: right operand must be a verb ({s})"),
+                                rpos,
+                                rline,
+                            ))
+                        }
+                    },
+                    _ => {
+                        return Err(jerr(
+                            "syntax error: bad operands for &:",
                             rpos,
                             rline,
                         ))
@@ -718,7 +810,7 @@ fn apply_monad(
         JVerb::Insert(f) => insert_fold(f, y, env, pos, line),
         JVerb::Prefix(f) => prefix_scan(f, y, env, pos, line),
         JVerb::Reflex(f) => apply_dyad(&y, f, &y, env, pos, line),
-        JVerb::Atop(f, g) | JVerb::Compose(f, g) => {
+        JVerb::Atop(f, g) | JVerb::Compose(f, g) | JVerb::Appose(f, g) => {
             let gy = apply_monad(g, y, env, pos, line)?;
             apply_monad(f, gy, env, pos, line)
         }
@@ -761,6 +853,11 @@ fn apply_dyad(
         JVerb::Compose(f, g) => {
             let gy = apply_monad(g, y.clone(), env, pos, line)?;
             apply_dyad(x, f, &gy, env, pos, line)
+        }
+        JVerb::Appose(f, g) => {
+            let gx = apply_monad(g, x.clone(), env, pos, line)?;
+            let gy = apply_monad(g, y.clone(), env, pos, line)?;
+            apply_dyad(&gx, f, &gy, env, pos, line)
         }
         JVerb::BondL(n, f) => apply_dyad(n, f, y, env, pos, line),
         JVerb::BondR(f, n) => apply_dyad(x, f, n, env, pos, line),
@@ -881,6 +978,8 @@ fn prefix_infix(
 
 fn mon1(jv: JV, y: LangValue, pos: usize, line: usize) -> Result<LangValue, LangError> {
     match jv {
+        // `[` / `]` monadik = identitas pada seluruh nilai (bukan per elemen)
+        JV::Left | JV::Right => Ok(y),
         JV::Tally => match y {
             LangValue::List(l) => Ok(LangValue::Int(l.len() as i64)),
             LangValue::Matrix(m) => Ok(LangValue::Int(m.len() as i64)),
@@ -1072,6 +1171,9 @@ fn mon1_scalar(jv: JV, y: LangValue, pos: usize, line: usize) -> Result<LangValu
 
 fn dy2(jv: JV, x: &LangValue, y: &LangValue, pos: usize, line: usize) -> Result<LangValue, LangError> {
     match jv {
+        // `[` → arg kiri, `]` → arg kanan (seluruh nilai)
+        JV::Left => Ok(x.clone()),
+        JV::Right => Ok(y.clone()),
         JV::Shape => {
             // dyadik `$` = reshape: bentuk `x` (skalar/list Int), isi `y`
             // diisi siklik (semantik J)
@@ -2128,6 +2230,127 @@ mod tests {
     fn assigned_prefix_adverb_verb() {
         let src = "msum =: +/\\\nmsum 1 2 3";
         assert_eq!(ev(src), ints(&[1, 3, 6]));
+    }
+
+    // ---- trains lanjutan: parity, sarang, elemen verb turunan ----
+
+    #[test]
+    fn train_parity_with_explicit_form() {
+        let tacit = ev("(+/ % #) 1 2 3");
+        assert_eq!(tacit, LangValue::Real(2.0));
+        // bentuk eksplisit (monad diaplikasi dulu) harus memberi hasil sama
+        assert_eq!(tacit, ev("(+/ 1 2 3) % (# 1 2 3)"));
+        assert_eq!(tacit, ev("(+/ 1 2 3) % # 1 2 3"));
+        assert_eq!(ev("(+/ % #) 2 4 9"), LangValue::Real(5.0));
+    }
+
+    #[test]
+    fn monadic_hook_spelling() {
+        // (f g) y = y f (g y)
+        assert_eq!(ev("(- %) 4"), LangValue::Real(3.75)); // 4 - (% 4)
+        assert_eq!(ev("(- %:) 9"), LangValue::Real(6.0)); // 9 - %:9
+        assert_eq!(ev("(% +:) 5"), LangValue::Real(0.5)); // 5 % (+: 5)
+        assert_eq!(ev("2 (- %:) 9"), LangValue::Real(-1.0)); // 2 - %:9
+    }
+
+    #[test]
+    fn dyadic_fork_applies_both_args() {
+        // (f g h) x y = (x f y) g (x h y)
+        assert_eq!(ev("5 (+ * -) 2"), LangValue::Int(21)); // (5+2) * (5-2)
+    }
+
+    #[test]
+    fn train_of_bonded_verbs() {
+        // elemen train boleh verb hasil bond: 5 %&2 (+&1 5) = 5 % 2
+        assert_eq!(ev("(%&2 +&1) 5"), LangValue::Real(2.5));
+    }
+
+    #[test]
+    fn four_verb_train_folds_like_j() {
+        // f g h i = f g (h i): (1+2) , (1 - (| 2))
+        assert_eq!(ev("1 (+ , - |) 2"), ints(&[3, -1]));
+    }
+
+    #[test]
+    fn nested_train_with_inner_hook() {
+        // ((+ *:) - |) 4 = ((4 + *:4) - (| 4)) = 20 - 4
+        assert_eq!(ev("((+ *:) - |) 4"), LangValue::Int(16));
+    }
+
+    #[test]
+    fn nested_train_with_inner_fork() {
+        // ((+/ % #) , #) 1 2 3 = (rata-rata , jumlah-elemen)
+        assert_eq!(
+            ev("((+/ % #) , #) 1 2 3"),
+            LangValue::List(vec![LangValue::Real(2.0), LangValue::Int(3)])
+        );
+    }
+
+    #[test]
+    fn parenthesized_right_element_of_hook() {
+        // `- (|.)` : operand kanan hook berupa frasa dalam kurung
+        assert_eq!(ev("(- (|.)) 1 2 3"), ints(&[-2, 0, 2]));
+    }
+
+    #[test]
+    fn train_elements_from_adverbs_and_identity() {
+        // `]` dan `+/` sebagai elemen fork: tiap elemen dibagi jumlahnya
+        assert_eq!(
+            ev("(] % +/) 2 3"),
+            LangValue::List(vec![LangValue::Real(0.4), LangValue::Real(0.6)])
+        );
+    }
+
+    #[test]
+    fn identity_verbs_left_right() {
+        assert_eq!(ev("[ 7"), LangValue::Int(7));
+        assert_eq!(ev("] 7"), LangValue::Int(7));
+        assert_eq!(ev("4 [ 9"), LangValue::Int(4));
+        assert_eq!(ev("4 ] 9"), LangValue::Int(9));
+    }
+
+    // ---- konjungsi @: dan &: ----
+
+    #[test]
+    fn atop_at_colon() {
+        assert_eq!(ev("(- @: *:) 5"), LangValue::Int(-25));
+        assert_eq!(ev("5 (- @: +) 2"), LangValue::Int(-7)); // -(5+2)
+    }
+
+    #[test]
+    fn appose_amp_colon() {
+        // f &: g = appose: monad f(g y), diad (g x) f (g y)
+        assert_eq!(ev("(- &: *:) 4"), LangValue::Int(-16));
+        assert_eq!(ev("5 (- &: *:) 2"), LangValue::Int(21)); // (5*:) - (2*:)
+        assert_eq!(ev("2 (+ &: >:) 3"), LangValue::Int(7)); // (2+1) + (3+1)
+        // bond noun tetap didukung
+        assert_eq!(ev("(2 &: *) 3"), LangValue::Int(6));
+        assert_eq!(ev("(* &: 2) 3"), LangValue::Int(6));
+    }
+
+    // ---- frasa train rumpang ----
+
+    #[test]
+    fn single_verb_in_parens_is_func() {
+        match ev("(+)") {
+            LangValue::Func(s) => assert_eq!(s, "+"),
+            other => panic!("expected Func, got {other:?}"),
+        }
+        match ev("(+/)") {
+            LangValue::Func(s) => assert_eq!(s, "+/"),
+            other => panic!("expected Func, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn noun_leading_phrase_is_clean_error() {
+        // frasa kurung yang tak bisa direduksi -> syntax error berposisi
+        let e = is_err("(1 +) 2");
+        assert!(e.message.contains("syntax error"), "{}", e.message);
+        assert!(e.position > 0);
+        let e = is_err("(1 2 +)");
+        assert!(e.message.contains("syntax error"), "{}", e.message);
+        assert!(e.position > 0);
     }
 }
 

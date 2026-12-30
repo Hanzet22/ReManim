@@ -781,13 +781,10 @@ impl P {
             while matches!(self.peek(), Some(KT::Semi) | Some(KT::NL)) {
                 self.bump();
             }
-            match self.peek() {
-                Some(KT::RBrack) => {
-                    self.bump();
-                    break;
-                }
-                _ => {} // argumen berikutnya
-            }
+            if matches!(self.peek(), Some(KT::RBrack)) {
+                self.bump();
+                break;
+            } // argumen berikutnya
         }
         Ok(args)
     }

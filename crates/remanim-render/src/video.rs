@@ -16,12 +16,14 @@ use std::process::Command;
 
 /// Profil kualitas encode — pemetaan CRF (lower = better).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub enum Quality {
     /// CRF 28 — draft cepat (padanan `-ql`).
     Low,
     /// CRF 23 — sedang.
     Medium,
     /// CRF 18 — visual lossless-ish (padanan `-qh`).
+    #[default]
     High,
     /// CRF 12 — arsip hampir lossless (padanan `-qk`).
     Ultra,
@@ -62,16 +64,13 @@ impl Quality {
     }
 }
 
-impl Default for Quality {
-    fn default() -> Self {
-        Quality::High
-    }
-}
 
 /// Container output video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub enum Container {
     /// MP4 / H.264 (libx264, pix_fmt yuv420p + faststart) — default.
+    #[default]
     Mp4,
     /// WebM / VP9 (libvpx-vp9, mode CRF `-b:v 0`).
     WebM,
@@ -117,11 +116,6 @@ pub fn container_from_path(path: &Path) -> Container {
     }
 }
 
-impl Default for Container {
-    fn default() -> Self {
-        Container::Mp4
-    }
-}
 
 /// Konfigurasi render video penuh — masukan [`VideoWriter::with_config`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

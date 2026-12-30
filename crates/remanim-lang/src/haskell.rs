@@ -5,14 +5,21 @@
 //!   didukung)
 //! - Operator: `+ - * / ^ ** ++ : == /= < <= > >= && || not`, unary minus.
 //!   `/` selalu `Fractional` -> Real; `div`/`mod`/`quot`/`rem` -> Int.
+//!   Komposisi `.` (infixr 9), aplikasi `$` (infixr 0) dan `&` (infixl 1,
+//!   flipped) mengikuti fixity Haskell: aplikasi > `.` > `^` > `*`/`/` >
+//!   `+`/`-` > `:`/`++` > perbandingan > `&&` > `||` > `&` > `$`.
 //! - Definisi `f x y = expr` (pola var/literal/wildcard), guards
 //!   `| cond = e` berantai + `otherwise`, `where` (binding lokal, nilai &
 //!   fungsi multi-klausa), `let ... in`, lambda `\x y -> e`, `if-then-else`
 //! - List: `[1,2,3]`, range `[a..b]` dan `[a,b..c]`, comprehension
 //!   `[x*y | x <- xs, y <- ys, odd x]` (generator/guard/`let`), plus
 //!   builtins standar (`head`, `map`, `foldl`, `takeWhile`, `span`,
-//!   `words`, `lines`, `error "msg"`, ...)
-//! - Aplikasi kiri-asosiatif; operator sections `(^2)`, `(2^)`, `(+)`
+//!   `words`, `lines`, `error "msg"`, ...) termasuk kombinator fungsi
+//!   `id`, `flip`, `const`, `curry`, `uncurry`, `until`, `zipWith`,
+//!   `zipWith3` untuk gaya point-free.
+//! - Aplikasi kiri-asosiatif; operator sections `(^2)`, `(2^)`, `(+)`,
+//!   `($ 5)`, `(negate $)`, `(.)`. Catatan ala GHC: `(-2)` adalah literal
+//!   negatif (bukan section) sedangkan `(-)` adalah fungsi pengurangan.
 //! - `main = print <expr>` -> hasil `Str` dari tampilannya
 //!
 //! Evaluasi eager (lazy tidak wajib) dengan step/depth budget; semua error
@@ -56,7 +63,7 @@ const RESERVED: &[&str] = &["let", "in", "where", "if", "then", "else"];
 const SYMS2: &[&str] = &["**", "==", "/=", "<=", ">=", "&&", "||", "++", "->", "..", "<-"];
 const SYMS1: &[&str] = &[
     "+", "-", "*", "/", "^", "<", ">", "=", "(", ")", "[", "]", ",", "|",
-    "\\", ".", ";", ":",
+    "\\", ".", ";", ":", "$", "&",
 ];
 
 /// Bangun `LangError` dengan nomor baris dihitung dari posisi byte.
@@ -287,9 +294,11 @@ struct P<'a> {
 }
 
 /// Operator biner yang boleh muncul di dalam sections `(op e)` / `(e op)`.
+/// `.`/`$`/`&` disertakan sehingga `(. g)`, `(f .)`, `($ x)`, `(f $)`,
+/// `(& f)`, `(x &)` juga valid.
 const SEC_OPS: &[&str] = &[
     "+", "-", "*", "/", "^", "**", "++", "==", "/=", "<", "<=", ">", ">=",
-    "&&", "||", ":",
+    "&&", "||", ":", ".", "$", "&",
 ];
 
 impl<'a> P<'a> {
@@ -399,7 +408,33 @@ impl<'a> P<'a> {
     // ---- precedence ladder (Haskell fixity) ----
 
     fn parse_expr(&mut self) -> Result<Expr, LangError> {
-        self.parse_or()
+        self.parse_dollar()
+    }
+
+    /// `$` (infixr 0): `f $ x` = `f x` — aplikasi dengan precedence
+    /// terendah, kanan-asosiatif (`f $ g $ h` = `f (g h)`).
+    fn parse_dollar(&mut self) -> Result<Expr, LangError> {
+        let l = self.parse_amp()?;
+        if self.at_sym("$") {
+            let pos = self.pos_here();
+            self.bump();
+            let r = self.parse_dollar()?;
+            return Ok(Expr { k: EK::App(Box::new(l), Box::new(r)), pos });
+        }
+        Ok(l)
+    }
+
+    /// `&` (infixl 1): `x & f` = `f x` — aplikasi terbalik (`flip ($)`),
+    /// kiri-asosiatif (`x & f & g` = `g (f x)`).
+    fn parse_amp(&mut self) -> Result<Expr, LangError> {
+        let mut l = self.parse_or()?;
+        while self.at_sym("&") {
+            let pos = self.pos_here();
+            self.bump();
+            let r = self.parse_or()?;
+            l = Expr { k: EK::App(Box::new(r), Box::new(l)), pos };
+        }
+        Ok(l)
     }
 
     fn parse_or(&mut self) -> Result<Expr, LangError> {
@@ -502,7 +537,7 @@ impl<'a> P<'a> {
     }
 
     fn parse_pow(&mut self) -> Result<Expr, LangError> {
-        let base = self.parse_app()?;
+        let base = self.parse_dot()?;
         let op = match self.peek() {
             Some(Tok2 { t: Tok::Sym(x), .. }) if matches!(*x, "^" | "**") => *x,
             _ => return Ok(base),
@@ -513,6 +548,21 @@ impl<'a> P<'a> {
         // menjadi 2^(3^2) dan `2 ^ -1` tetap bisa ditulis.
         let e = self.parse_unary()?;
         Ok(Expr { k: EK::Bin(op.into(), Box::new(base), Box::new(e)), pos })
+    }
+
+    /// `.` (infixr 9): komposisi fungsi `f . g`. Mengikat lebih ketat
+    /// daripada `^` (infixr 8) dan lebih longgar daripada aplikasi (10),
+    /// sehingga `f . g x` = `f . (g x)` dan `f . g ^ 2` = `(f . g) ^ 2`.
+    /// Kanan-asosiatif: `f . g . h` = `f . (g . h)`.
+    fn parse_dot(&mut self) -> Result<Expr, LangError> {
+        let l = self.parse_app()?;
+        if self.at_sym(".") {
+            let pos = self.pos_here();
+            self.bump();
+            let r = self.parse_dot()?;
+            return Ok(Expr { k: EK::Bin(".".into(), Box::new(l), Box::new(r)), pos });
+        }
+        Ok(l)
     }
 
     fn parse_app(&mut self) -> Result<Expr, LangError> {
@@ -682,7 +732,7 @@ impl<'a> P<'a> {
                         }
                         if let Tok2 { t: Tok::Sym(op), .. } = &self.toks[j - 1] {
                             if SEC_OPS.contains(op) && j >= self.i + 2 {
-                                let op: &'static str = *op;
+                                let op: &'static str = op;
                                 return Some((j, op));
                             }
                         }
@@ -1161,7 +1211,7 @@ fn parse_program(source: &str) -> Result<Program, LangError> {
 
 /// Ambil klausa terakhir dari definisi terakhir (untuk `|` lanjutan & `where`).
 fn last_clause_mut<'d>(
-    defs: &'d mut Vec<Def>,
+    defs: &'d mut [Def],
     pos: usize,
     src: &str,
 ) -> Result<&'d mut Clause, LangError> {
@@ -1207,6 +1257,8 @@ enum HFn {
     Op(String),
     /// Operator biner dengan operand kiri terkumpul.
     OpPend(String, Box<HVal>),
+    /// Komposisi `f . g` — diterapkan ke `x` sebagai `f (g x)`.
+    Comp(Box<HVal>, Box<HVal>),
     Closure(Rc<Closure>),
     /// Referensi definisi + environment asalnya (untuk scoping `where`).
     Def(Rc<Def>, REnv),
@@ -1501,7 +1553,22 @@ fn apply_inner(f: HVal, arg: HVal, pos: usize, cx: &mut Cx) -> Result<HVal, Lang
             builtin_apply(n, args, pos, cx)
         }
         HVal::F(HFn::Op(op)) => Ok(HVal::F(HFn::OpPend(op, Box::new(arg)))),
-        HVal::F(HFn::OpPend(op, left)) => binop_val(&op, &left, &arg, pos, cx),
+        HVal::F(HFn::OpPend(op, left)) => {
+            // `($)`/`(&)` sebagai nilai: aplikasi langsung (binop_val tidak
+            // punya akses ke &mut Cx untuk menjalankan fungsi).
+            if op == "$" {
+                return apply_fn(*left, arg, pos, cx);
+            }
+            if op == "&" {
+                return apply_fn(arg, *left, pos, cx);
+            }
+            binop_val(&op, &left, &arg, pos, cx)
+        }
+        HVal::F(HFn::Comp(f, g)) => {
+            // `(f . g) x` = `f (g x)`.
+            let mid = apply_fn((*g).clone(), arg, pos, cx)?;
+            apply_fn((*f).clone(), mid, pos, cx)
+        }
         other => Err(lerr(
             cx.src,
             pos,
@@ -1619,6 +1686,19 @@ fn eval_bin(
             other => Err(type_err(cx, l.pos, "'||'", "Bool", &other)),
         };
     }
+    // `$`/`&` adalah aplikasi (butuh &mut Cx) — ditangani di sini, bukan di
+    // binop_val yang murni memproses nilai.
+    if op == "$" {
+        let fv = eval_expr(l, env, cx)?;
+        let av = eval_expr(r, env, cx)?;
+        return apply_fn(fv, av, pos, cx);
+    }
+    if op == "&" {
+        // `x & f` = `f x`.
+        let xv = eval_expr(l, env, cx)?;
+        let fv = eval_expr(r, env, cx)?;
+        return apply_fn(fv, xv, pos, cx);
+    }
     let lv = eval_expr(l, env, cx)?;
     let rv = eval_expr(r, env, cx)?;
     binop_val(op, &lv, &rv, pos, cx)
@@ -1668,15 +1748,9 @@ fn hmod(a: i64, b: i64) -> i64 {
 fn round_half_even(x: f64) -> f64 {
     let f = x.floor();
     let diff = x - f;
-    if diff > 0.5 {
-        f + 1.0
-    } else if diff < 0.5 {
-        f
-    } else if (f as i64) % 2 == 0 {
-        f
-    } else {
-        f + 1.0
-    }
+    // Naik bila frac > 0.5, atau frac == 0.5 dengan floor ganjil (banker's).
+    let bump = diff > 0.5 || ((f as i64) % 2 != 0 && diff == 0.5);
+    if bump { f + 1.0 } else { f }
 }
 
 fn eq_val(a: &HVal, b: &HVal) -> bool {
@@ -1788,6 +1862,21 @@ fn binop_val(op: &str, a: &HVal, b: &HVal, pos: usize, cx: &Cx) -> Result<HVal, 
                 ),
             )),
         },
+        "." => match (a, b) {
+            (HVal::F(f), HVal::F(g)) => Ok(HVal::F(HFn::Comp(
+                Box::new(HVal::F(f.clone())),
+                Box::new(HVal::F(g.clone())),
+            ))),
+            _ => Err(lerr(
+                cx.src,
+                pos,
+                format!(
+                    "type mismatch: operator '.' mengharapkan fungsi, mendapat {} dan {}",
+                    hv_type(a),
+                    hv_type(b)
+                ),
+            )),
+        },
         "div" | "mod" | "quot" | "rem" => match (a, b) {
             (HVal::I(x), HVal::I(y)) => {
                 if *y == 0 {
@@ -1873,7 +1962,8 @@ const BUILTIN_NAMES: &[&str] = &[
     "zip", "take", "drop", "elem", "replicate", "zipWith", "foldl", "foldr",
     "unzip", "takeWhile", "dropWhile", "notElem", "concat", "concatMap",
     "any", "all", "iterate", "span", "break", "splitAt", "words", "unwords",
-    "lines", "error",
+    "lines", "error", "flip", "const", "curry", "uncurry", "until",
+    "zipWith3",
 ];
 
 /// Resolve nama builtin menjadi referensi 'static (None = bukan builtin).
@@ -1890,9 +1980,13 @@ fn builtin_arity(n: &str) -> Option<usize> {
         | "minimum" | "show" | "print" | "even" | "odd" | "id" | "unzip"
         | "concat" | "words" | "unwords" | "lines" | "error" => 1,
         "div" | "mod" | "quot" | "rem" | "map" | "filter" | "zip" | "take" | "drop"
-        | "elem" | "replicate" | "zipWith" | "takeWhile" | "dropWhile" | "notElem"
-        | "concatMap" | "any" | "all" | "iterate" | "span" | "break" | "splitAt" => 2,
-        "foldl" | "foldr" => 3,
+        | "elem" | "replicate" | "takeWhile" | "dropWhile" | "notElem"
+        | "concatMap" | "any" | "all" | "iterate" | "span" | "break" | "splitAt"
+        | "const" | "uncurry" => 2,
+        // `zipWith` butuh 3 argumen (f, xs, ys) — sebelumnya terdaftar sebagai
+        // arity 2 sehingga `zipWith f xs` memicu panic indeks di luar batas.
+        "foldl" | "foldr" | "zipWith" | "flip" | "curry" | "until" => 3,
+        "zipWith3" => 4,
         _ => return None,
     })
 }
@@ -1946,6 +2040,64 @@ fn builtin_apply(
     }
     match name {
         "id" => Ok(args.into_iter().next().unwrap()),
+        "const" => Ok(args.into_iter().next().unwrap()),
+        "flip" => {
+            let (f, x, y) = (&args[0], &args[1], &args[2]);
+            want_fn(f, name, pos, cx)?;
+            // flip f x y = f y x
+            let mid = apply_fn(f.clone(), y.clone(), pos, cx)?;
+            apply_fn(mid, x.clone(), pos, cx)
+        }
+        "curry" => {
+            let (f, x, y) = (&args[0], &args[1], &args[2]);
+            want_fn(f, name, pos, cx)?;
+            // curry f x y = f (x, y); pasangan = list 2 elemen di subset ini.
+            apply_fn(f.clone(), HVal::L(vec![x.clone(), y.clone()]), pos, cx)
+        }
+        "uncurry" => {
+            let (f, pair) = (&args[0], &args[1]);
+            want_fn(f, name, pos, cx)?;
+            // uncurry f (x, y) = f x y.
+            let (x, y) = match pair {
+                HVal::L(p) if p.len() == 2 => (p[0].clone(), p[1].clone()),
+                other => {
+                    return Err(type_err(cx, pos, "'uncurry'", "pair (list 2 elemen)", other))
+                }
+            };
+            let step = apply_fn(f.clone(), x, pos, cx)?;
+            apply_fn(step, y, pos, cx)
+        }
+        "until" => {
+            let (p, f) = (args[0].clone(), args[1].clone());
+            want_fn(&p, name, pos, cx)?;
+            want_fn(&f, name, pos, cx)?;
+            // Iteratif: depth tetap rendah; langkah dihitung oleh apply_fn,
+            // jadi loop tanpa henti tersentak oleh STEP_BUDGET.
+            let mut v = args[2].clone();
+            loop {
+                match apply_fn(p.clone(), v.clone(), pos, cx)? {
+                    HVal::B(true) => return Ok(v),
+                    HVal::B(false) => {}
+                    other => return Err(type_err(cx, pos, "'until' predikat", "Bool", &other)),
+                }
+                v = apply_fn(f.clone(), v, pos, cx)?;
+            }
+        }
+        "zipWith3" => {
+            let (f, xs, ys, zs) = (&args[0], &args[1], &args[2], &args[3]);
+            want_fn(f, name, pos, cx)?;
+            let a = as_list(xs, name, pos, cx)?;
+            let b = as_list(ys, name, pos, cx)?;
+            let c = as_list(zs, name, pos, cx)?;
+            let n = a.len().min(b.len()).min(c.len());
+            let mut out = Vec::with_capacity(n);
+            for i in 0..n {
+                let step = apply_fn(f.clone(), a[i].clone(), pos, cx)?;
+                let step = apply_fn(step, b[i].clone(), pos, cx)?;
+                out.push(apply_fn(step, c[i].clone(), pos, cx)?);
+            }
+            Ok(HVal::L(out))
+        }
         "not" => match &args[0] {
             HVal::B(b) => Ok(HVal::B(!b)),
             other => Err(type_err(cx, pos, "'not'", "Bool", other)),
@@ -2332,7 +2484,7 @@ fn builtin_apply(
         "words" | "lines" => {
             let s = match &args[0] {
                 HVal::S(s) => s.clone(),
-                other => return Err(type_err(cx, pos, name, "String", &other)),
+                other => return Err(type_err(cx, pos, name, "String", other)),
             };
             let parts: Vec<HVal> = if name == "words" {
                 s.split_whitespace().map(|w| HVal::S(w.to_string())).collect()
@@ -2491,6 +2643,13 @@ fn hfn_desc(f: &HFn) -> String {
         HFn::PartialBuiltin(n, a) => format!("{} ({} arg)", n, a.len()),
         HFn::Op(op) => format!("operator ({op})"),
         HFn::OpPend(op, _) => format!("operator ({op} _)"),
+    HFn::Comp(f, g) => {
+        let side = |v: &HVal| match v {
+            HVal::F(inner) => hfn_desc(inner),
+            other => hv_type(other).to_string(),
+        };
+        format!("({} . {})", side(f), side(g))
+    }
         HFn::Closure(_) => "<lambda>".to_string(),
         HFn::Def(d, _) => d.name.clone(),
         HFn::PartialDef(d, a, _) => {
@@ -3095,5 +3254,144 @@ mod tests {
         assert_eq!(hev("[-1, -2..-5]"), lst(&[-1, -2, -3, -4, -5]));
         assert_eq!(hev("abs (-3)"), LangValue::Int(3));
         assert_eq!(hev("take 2 [1, -1..-10]"), lst(&[1, -1]));
+    }
+
+    // ---- komposisi, `$`/`&`, sections lanjutan, kombinator (v1.0.5) ----
+
+    #[test]
+    fn sections_arithmetic_and_cons() {
+        assert_eq!(hev("(*2) 5"), LangValue::Int(10));
+        assert_eq!(hev("(2*) 5"), LangValue::Int(10));
+        assert_eq!(hev("(+2) 3"), LangValue::Int(5));
+        assert_eq!(hev("(2+) 3"), LangValue::Int(5));
+        assert_eq!(hev("(^2) 3"), LangValue::Int(9));
+        assert_eq!(hev("(2^) 3"), LangValue::Int(8));
+        assert_eq!(hev("(4-) 6"), LangValue::Int(-2));
+        assert_eq!(hev("(2:) [3,4]"), lst(&[2, 3, 4]));
+        assert_eq!(hev("(:) 1 [2,3]"), lst(&[1, 2, 3]));
+        let v = hev("(10/) 4");
+        assert_eq!(v, LangValue::Real(2.5));
+    }
+
+    #[test]
+    fn minus_is_negation_or_function_not_section() {
+        // Ala GHC: `(-2)` literal negatif (bukan section), `(-)` fungsi.
+        assert_eq!(hev("(-2) + 5"), LangValue::Int(3));
+        assert_eq!(hev("foldl (-) 0 [1,2,3]"), LangValue::Int(-6));
+        // foldr (-) 10 [1,2] = 1 - (2 - 10) = 9
+        assert_eq!(hev("foldr (-) 10 [1,2]"), LangValue::Int(9));
+    }
+
+    #[test]
+    fn compose_dot_right_assoc() {
+        assert_eq!(hev("negate . abs $ (-5)"), LangValue::Int(-5));
+        assert_eq!(hev("(sum . map (*2)) [1,2,3]"), LangValue::Int(12));
+        assert_eq!(hev("(map (*2) . reverse) [1,2,3]"), lst(&[6, 4, 2]));
+        // tiga lapis: inc (abs (negate (-7))) = inc 7 = 8
+        let v = hev("inc x = x + 1\nf = inc . abs . negate\nf (-7)");
+        assert_eq!(v, LangValue::Int(8));
+        let v = hev("map (negate . abs) [1, -2]");
+        assert_eq!(v, lst(&[-1, -2]));
+        // `(.)` sebagai nilai fungsi (aplikasi dua tahap).
+        assert_eq!(hev("(.) negate abs 5"), LangValue::Int(-5));
+    }
+
+    #[test]
+    fn dollar_application() {
+        assert_eq!(hev("sum $ map (*2) [1..3]"), LangValue::Int(12));
+        // kanan-asosiatif: dbl (dbl (3 + 4)) = 28
+        let v = hev("dbl x = x * 2\ndbl $ dbl $ 3 + 4");
+        assert_eq!(v, LangValue::Int(28));
+        assert_eq!(hev("head $ reverse [1,2,3]"), LangValue::Int(3));
+    }
+
+    #[test]
+    fn amp_flipped_application() {
+        assert_eq!(hev("5 & (+1)"), LangValue::Int(6));
+        // kiri-asosiatif: (*2) (sum [1..3]) = 12
+        assert_eq!(hev("[1..3] & sum & (*2)"), LangValue::Int(12));
+    }
+
+    #[test]
+    fn dollar_amp_sections() {
+        assert_eq!(hev("($ 5) negate"), LangValue::Int(-5));
+        assert_eq!(hev("(negate $) 5"), LangValue::Int(-5));
+        assert_eq!(hev("(& (*2)) 3"), LangValue::Int(6));
+        assert_eq!(hev("(3 &) (*2)"), LangValue::Int(6));
+        // `($)`/`(&)` sebagai nilai operator murni.
+        assert_eq!(hev("($) negate 5"), LangValue::Int(-5));
+        assert_eq!(hev("(&) 3 (*2)"), LangValue::Int(6));
+    }
+
+    #[test]
+    fn flip_const_id() {
+        assert_eq!(hev("flip (-) 3 10"), LangValue::Int(7));
+        assert_eq!(hev("flip const 1 2"), LangValue::Int(2));
+        assert_eq!(hev("map (flip (-) 1) [5, 6]"), lst(&[4, 5]));
+        assert_eq!(hev("(const 5) 99"), LangValue::Int(5));
+        assert_eq!(hev("map (const 0) [1,2,3]"), lst(&[0, 0, 0]));
+        assert_eq!(hev("id 5"), LangValue::Int(5));
+        assert_eq!(hev("map id [1,2]"), lst(&[1, 2]));
+    }
+
+    #[test]
+    fn curry_uncurry() {
+        assert_eq!(hev("curry (\\p -> sum p) 3 4"), LangValue::Int(7));
+        assert_eq!(hev("uncurry (*) [3, 4]"), LangValue::Int(12));
+        let v = hev("map (uncurry (*)) (zip [1,2,3] [4,5,6])");
+        assert_eq!(v, lst(&[4, 10, 18]));
+        // parsial: uncurry (+) menunggu pasangan.
+        let v = hev("addp = uncurry (+)\naddp [10, 5]");
+        assert_eq!(v, LangValue::Int(15));
+    }
+
+    #[test]
+    fn until_iterates() {
+        assert_eq!(hev("until (> 100) (*2) 1"), LangValue::Int(128));
+        assert_eq!(hev("until (\\n -> mod n 6 == 0) (+1) 4"), LangValue::Int(6));
+    }
+
+    #[test]
+    fn zip_with_curried_and_zip_with3() {
+        assert_eq!(hev("zipWith (+) [1,2,3] [10,20,30]"), lst(&[11, 22, 33]));
+        // list lebih pendek menang (ala Haskell).
+        assert_eq!(hev("zipWith (*) [1,2] [10,20,30]"), lst(&[10, 40]));
+        // parsial: zipWith (+) menunggu dua list.
+        let v = hev("addL = zipWith (+)\naddL [1,2] [10,20]");
+        assert_eq!(v, lst(&[11, 22]));
+        let v = hev("zipWith3 (\\x y z -> x*100 + y*10 + z) [1,2] [3,4] [5,6]");
+        assert_eq!(v, lst(&[135, 246]));
+    }
+
+    #[test]
+    fn point_free_defs() {
+        let v = hev("total = sum . map (* 2)\ntotal [1,2,3]");
+        assert_eq!(v, LangValue::Int(12));
+        // rantai tiga hop: sum (filter even (map (+1) [1..4])) = 6
+        let v = hev("process = sum . filter even . map (+ 1)\nprocess [1,2,3,4]");
+        assert_eq!(v, LangValue::Int(6));
+        // komposisi + `$` + where saling bekerja.
+        let v = hev("scale xs = sum . map (* k) $ xs\n  where k = 3\nscale [1,2,3]");
+        assert_eq!(v, LangValue::Int(18));
+    }
+
+    #[test]
+    fn err_compose_non_function() {
+        let e = herr("1 . 2");
+        assert!(e.message.contains("type mismatch"), "msg: {}", e.message);
+        assert!(e.message.contains("'.'"), "msg: {}", e.message);
+        assert_eq!(e.line, 1);
+        assert!(e.position > 0);
+        let e = herr("negate . 5");
+        assert!(e.message.contains("type mismatch"), "msg: {}", e.message);
+        let e = herr("flip 5 1 2");
+        assert!(e.message.contains("harus fungsi"), "msg: {}", e.message);
+        let e = herr("uncurry (*) 7");
+        assert!(e.message.contains("uncurry"), "msg: {}", e.message);
+        // `(: 2)` valid secara parse; error runtime saat dipakai (ala GHC).
+        let e = herr("(:2) 1");
+        assert!(e.message.contains("':'"), "msg: {}", e.message);
+        let e = herr("until id (*2) 1");
+        assert!(e.message.contains("predikat"), "msg: {}", e.message);
     }
 }

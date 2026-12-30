@@ -65,10 +65,12 @@ void main() {
 
 /// Backend GPU yang didukung.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub enum GpuBackend {
     /// Vulkan (ash) — probing instance tidak butuh window/display.
     Vulkan,
     /// OpenGL 3.3 (glow) — probing kemampuan butuh context eksternal.
+    #[default]
     OpenGL,
 }
 
@@ -82,11 +84,6 @@ impl GpuBackend {
     }
 }
 
-impl Default for GpuBackend {
-    fn default() -> Self {
-        GpuBackend::OpenGL
-    }
-}
 
 impl std::fmt::Display for GpuBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -150,7 +147,7 @@ impl GpuFrame {
     /// Frame kosong (background hitam opaque).
     pub fn blank(width: u32, height: u32) -> Self {
         let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
-        for px in pixels.chunks_exact_mut(4) {
+        for px in pixels.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
         Self {
@@ -164,7 +161,7 @@ impl GpuFrame {
     /// (konvensi tiny-skia).
     pub fn to_png_bytes(&self) -> Vec<u8> {
         let mut premul = self.pixels.clone();
-        for px in premul.chunks_exact_mut(4) {
+        for px in premul.as_chunks_mut::<4>().0 {
             let a = px[3] as u32;
             px[0] = ((px[0] as u32 * a) / 255) as u8;
             px[1] = ((px[1] as u32 * a) / 255) as u8;
@@ -366,6 +363,7 @@ fn camera_basis(camera: &Camera3D) -> (Point3D, Point3D, Point3D) {
 /// - perspektif: `NDC.x = (2/W) * zoom * f * cx / (f + depth)` — persis
 ///   `project().x / (FRAME_WIDTH/2)`, idem y (dengan tanda minus).
 /// - orthographic: tanpa pembagian w.
+///
 /// y-flip di-bake ke baris kedua matriks sehingga hasil baca framebuffer
 /// (GL read_pixels bottom-up, Vulkan top-down) berorientasi top-down.
 pub fn camera_matrix(camera: &Camera3D) -> Mat4 {
@@ -774,7 +772,7 @@ impl GpuRenderer for SoftwareGpuFallback {
         let mut buf = GpuFrame::blank(width, height);
         for m in meshes {
             for sub in [&m.fill, &m.stroke] {
-                for tri in sub.indices.chunks_exact(3) {
+                for tri in sub.indices.as_chunks::<3>().0 {
                     let (ia, ib, ic) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
                     if ia >= sub.vertices.len() || ib >= sub.vertices.len() || ic >= sub.vertices.len()
                     {

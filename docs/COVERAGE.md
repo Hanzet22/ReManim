@@ -16,12 +16,12 @@ dengan test, **Partial** berarti subset dengan batasan yang dijelaskan,
 
 | Wilayah | Ported | Partial | Excluded |
 |---|---:|---:|---:|
-| Koordinat & geometri 2D | 9 | 0 | 0 |
+| Koordinat & geometri 2D | 10 | 0 | 0 |
 | Sistem 3D | 10 | 1 | 1 |
-| Kamera | 5 | 0 | 2 |
-| Animation | 12 | 1 | 0 |
+| Kamera | 6 | 0 | 2 |
+| Animation | 14 | 1 | 0 |
 | Morphing / Transform | 6 | 0 | 0 |
-| Math text (LaTeX/KaTeX/MathML) | 13 | 2 | 0 |
+| Math text (LaTeX/KaTeX/MathML) | 16 | 2 | 0 |
 | Font | 5 | 1 | 0 |
 | Rendering & output | 9 | 0 | 2 |
 | Scene & timeline | 6 | 0 | 0 |
@@ -49,6 +49,7 @@ terdokumentasi · **Excluded** = tidak diporting (bukan bagian target).
 | Align data antar VMobject (subdivide + anti-pinwheel + align_family) | `align_data` | ✓ | `align::align_data` | Ported | 5 test |
 | Rate functions (linear…running_start, wiggle, squish, there_and_back_with_pause) | ✓ | ✓ | ✓ 15 fungsi | Ported | `rate_functions.rs` |
 | `rotate_about_center` / `apply_points_family` | `Rotate`/`apply_points_function` | ✓ | ✓ | Ported | dipakai Rotate/ApplyWave |
+| `VectorField` / `ArrowVectorField` | ✓ | — | `vectorfield::VectorField` + `vector_field()` | Ported | 1.0.5: grid sampling, length_func clamp, warna per-panah via gradient; zero/non-finite di-skip |
 
 ## 2. Sistem 3D (`remanim-core::three`)
 
@@ -78,6 +79,7 @@ terdokumentasi · **Excluded** = tidak diporting (bukan bagian target).
 | `rotate_camera(theta, phi)` | ✓ | ✓ | `rotate_camera` | Ported | phi di-clamp ±89° |
 | `zoom` | ✓ | ✓ | `zoom_by` | Ported | |
 | `pan` / geser focal point | ✓ | ✓ | `pan` | Ported | |
+| Camera tween / `animate_camera` (3D) | `MoveCamera` (CE) | `ThreeDScene.animate_camera` | `CameraAnimation` + `CameraParams::tween` + `turntable_spin` + `CameraTracker` | Ported | 1.0.5: theta shortest-arc / delta-sweep full-spin, phi clamp ±89°, `core_camera_at(t)` untuk driver render |
 | Fixed-in-frame / `add_fixed_in_frame_mobjects` | ✓ | ✓ | — | Excluded | butuh layer UI 2D overlay |
 | Interactive camera drag real-time | — | ✓ | — | Excluded | mode interaktif GL |
 
@@ -100,6 +102,8 @@ terdokumentasi · **Excluded** = tidak diporting (bukan bagian target).
 | `MoveToTarget` / `Restore` | ✓ | ✓ | `MoveToTarget` / `Restore` | Ported | gerak tanpa reshape / snapshot |
 | `Succession`, `AnimationGroup`, `LaggedStart`, `lag_ratio` | ✓ | ✓ | `Animation::Group` + `compile_timeline` | Ported | jendela waktu absolut |
 | Rate function per animasi (`rate_fn`) | ✓ | ✓ | field `rate_fn` | Ported | |
+| `ChangingDecimal` / `ChangeDecimalToValue` | ✓ | — | `Animation::ChangingDecimal` + `ContentFn` provider | Ported | 1.0.5: re-center + copy_style_family per frame (semantik `DecimalNumber.set_value`); target exact di p=1 |
+| `LaggedStartMap` | ✓ | — | `lagged_start_map(base, family, lag_ratio)` | Ported | 1.0.5: expand ke LaggedStart per-child, nested expansion |
 | `Wait` | ✓ | ✓ | `Animation::Wait` | Ported | |
 
 Perbaikan perilaku penting di rilis ini: **animasi yang belum mulai tidak
@@ -138,6 +142,9 @@ kurva) — diregresikan oleh `not_started_animation_does_not_touch_state`.
 | Layout engine ala TeX (spacing kelas, script scale, bar pecahan) | TeX | TeX | `layout::layout` | Ported | |
 | LaTeX eksternal (latex+dvipng subprocess) | `TexTemplate` | — | `external::ExternalLatex` | Ported | fallback presisi penuh; skip otomatis bila TeX tak terpasang |
 | `MathTex` per-glyph family untuk Write | ✓ | ✓ | `to_vmobject_family` | Ported | |
+| `Table` / `MathTable` mobject | `Table`/`MathTable` (CE) | — | `table::Table` + `MathTable` | Ported | 1.0.5: grid h/v-buff, per-column alignment, garis grid + outer optional, aksesor highlight |
+| `\genfrac` / `\xrightarrow` / `\xleftarrow` | TeX/KaTeX | KaTeX | mapping Frac/Stack/Limits | Ported | 1.0.5: rule 0 → stack barless; grammar argumen opsional penuh; `\smash` passthrough (Partial) |
+| MathML `mfrac@linethickness`, `mspace` unit, `mtable@columnalign/rowalign` | — | — | Stack barless + `Space` unit + `MathNode::Table` | Ported | 1.0.5: em/ex/px/pt/cm/mm/in + named spaces (clamp ±[−2,10]em); round-trip LaTeX↔MathML sistematis (binom/delim/brace/boxed collapse) |
 
 ## 7. Font (custom font — assets sudah ada di MAIN)
 
@@ -187,8 +194,10 @@ kurva) — diregresikan oleh `not_started_animation_does_not_touch_state`.
 | `@hg-base-org/remanim` (napi-rs native) | npm | subset portable: bezier, rate fns, `thereAndBackWithPause`, `laggedStartTimes`, `cameraProject/Depth`, konstanta 3D, `latexGlyphCount/mathmlGlyphCount/latexMatrixInfo`, `alignCurveCount`, **evaluator bahasa** (`langEval`, `jEval`, `kEval`, …, `kvmDisassemble`, `kvmOpCount`), **konverter** (`latexToMathml`, `mathmlToLatex`, `validateKatex`) | Ported |
 | `@hanzet22/remanim` (pure TS) | JSR | subset portable identik + `spherePoint/torusPoint`, `mathmlMatrixInfo`, **subset bahasa** (`LANGUAGES`, `LangValue`, `escapeLatex`, `langValueToLatex` — formatting; interpreter tetap native), **konverter TS murni** (`latexToMathml`, `mathmlToLatex`, `LATEX_SYMBOLS` 341 command), **palet Manim** (`MANIM_COLORS`, `interpolateColor`, `colorGradient`), `dashedSegments`, `squish`/`runningStart` | Ported |
 
-Skema penomoran: 1.0.0–1.0.3 sudah immutable di npm; sehingga rilis ini
-memakai **1.0.4** di ketiga registry secara serentak.
+Skema penomoran: 1.0.0–1.0.4 sudah immutable di npm; sehingga rilis ini
+memakai **1.0.5** di ketiga registry secara serentak. Sejak 1.0.5 CI juga
+membangun **artifact binary lintas platform** (macOS aarch64/x64, Windows
+x64, Linux musl) per tag — publish tetap satu paket linux-gnu (staged).
 
 ## 11. GPU offscreen (`remanim-render::gpu`) — v1.0.3
 
@@ -255,9 +264,9 @@ pure-Rust). Baris ini menjaga batas coverage tetap jujur:
 
 Coverage fitur ini dijaga oleh test yang memetakan tiap baris "Ported":
 
-- `cargo test --workspace` — **906 unit test** (core 139, math 240, lang 372,
-  scene 66, render 71, cli 9 termasuk `lang_cli` + morph e2e, bindings 8,
-  doc-test 1).
+- `cargo test --workspace` — **1032 unit & doc test** (core 153, math 307,
+  lang 398, scene 82, render 71, cli 9 termasuk `lang_cli` + morph e2e,
+  bindings 8, doc-test 4+).
 - Smoke test package: `npm test` (packages/remanim-npm, native addon) dan
   `deno test` / `node --experimental-strip-types tests/mod_test.ts`
   (packages/remanim-jsr).

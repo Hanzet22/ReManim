@@ -455,3 +455,101 @@ fase.
   cli 16, bindings/node 8, doc-test)
 - `cargo check -p remanim-render --features opengl,vulkan` bersih
 - npm smoke test nyata (addon 1.0.4); JSR dual-runtime hijau
+
+## Progress Fase 10 (2026-12-30) — Ekspansi fitur (v1.0.5)
+
+Fase kedua dengan **swarm 8 subagent** (2 gelombang × 4) + pematangan
+npm/JSR/CI di sesi utama. Basis: v1.0.4 (906 test). Target rilis
+v1.0.5 di branch `dev/v1.0.5-maturity`.
+
+### Core — VectorField (agent 1)
+- `VectorField` + `vector_field()` (port ManimCE `ArrowVectorField`,
+  simplified untuk pipeline raster): grid sampling (miror
+  `NumberLine::tick_values`, cap 2048/axis), panah per titik dengan
+  panjang `length_func` (linear/sqrt) di-clamp ke `magnitude_range`,
+  warna per-panah via `color_gradient` (default BLUE→GREEN→RED ala CE)
+- Builder: `with_step_length/with_magnitude_range/with_length_func/
+  with_color_gradient/with_opacity/with_stroke_width/with_tip_length`
+- Zero/non-finite vector di-skip; auto magnitude_range ala
+  `get_magnitude_range` CE; deterministik
+- core: 139 → 153 test
+
+### Math — Table & MathTable (agent 2)
+- `Table` (TextRenderer) & `MathTable` (MathTex per cell): grid
+  h_buff/v_buff (0.4 ala CE), per-column `CellAlignment`
+  (Left/Center/Right), garis grid internal selalu + `include_outer_lines`
+  (garis memanjang half-buff agar menyambung di sudut), aksesor
+  `get_entries/get_cell/get_rows/get_columns/get_horizontal_lines/
+  get_vertical_lines`, garis digambar di bawah entri (urutan Manim)
+- LaTeX cell invalid → error dipropagasi (tidak pernah di-skip);
+  cell kosong = entri zero-size; ragged/degenerate input panic jelas
+- math: +20 test + 3 doctest
+
+### Scene — animasi angka & kelompok (agent 3)
+- `Animation::ChangingDecimal` (content-provider per frame via
+  `ContentFn = fn(&str) -> VMobject`, re-center + `copy_style_family`
+  — semantik `DecimalNumber.set_value`), `Animation::ChangeDecimalToValue`
+  (tween angka, target exact di p=1 dengan guard drift float)
+- `lagged_start_map(base, family, lag_ratio)` — expand ke `LaggedStart`
+  per-child (nested expansion gratis); arsitektur fn-pointer mempertahankan
+  `Debug/Clone` Animation
+- scene: +7 test
+
+### Scene — kamera 3D (agent 4)
+- `CameraParams{theta,phi,distance,zoom}` + `tween` (theta shortest-arc,
+  phi clamp ±89°), `CameraAnimation` (delta-based sweep — full spin ±2π
+  benar) + `animate_camera`, `turntable_spin` (demo orbit MP4),
+  `to_move_camera()` untuk scene player, `core_camera_at(t)` untuk driver
+  render PNG3D per-frame
+- `CameraTracker` (updater.rs) bind ValueTracker→kamera (pola manual
+  drive; wiring penuh butuh scene.rs — didokumentasikan)
+- scene: +9 test
+
+### Math — LaTeX genfrac/xarrows/smash (agent 5)
+- `\genfrac{ldelim}{rdelim}{rule}{style}{num}{den}` — delim → Row[paren],
+  rule 0 → Stack barless, style 0/1-3 → Style display flag
+- `\xrightarrow[below]{above}`/`\xleftarrow` — grammar argumen opsional
+  penuh (sub-parser untuk `[...]`), mapping `Style{display} → Limits`
+  (script tetap atas/bawah di text style)
+- `\smash` — pass-through (terdokumentasi Partial; butuh node/layout baru)
+- math: +22 test
+
+### Math — MathML fidelity (agent 6)
+- `mfrac@linethickness` ("0" → stack tanpa bar), `mspace` unit lengkap
+  (em/ex/px/pt/cm/mm/in + named spaces, clamp ±[−2,10]em), 
+  `mtable@columnalign/rowalign` (MathNode::Table + ColAlign/RowAlign,
+  shared `lay_grid()`, baseline/axis fallback Center)
+- Round-trip hardening: binom collapse, delimiter collapse (5 jenis),
+  `Stack` marker `mtable stack="true"` (aligned round-trip persis),
+  brace recognition (over/underbrace), `\boxed` emit, mtd single-mrow fix
+- math: +25 test
+
+### Lang — J & Haskell (agent 7 & 8)
+- J: `&:` appose (monad `f(g y)`, dyad `(g x) f (g y)`), `@:` alias `@`,
+  identitas `[`/`]` (building block trains: `(] % +/) 2 3` = 0.4 0.6)
+- Haskell: fixity ladder lengkap (`.` 9 … `$` 0, `&` 1), operator sections
+  (`(*2)`, `(2^)`, `(-2)` tetap literal negatif ala GHC), komposisi
+  `HFn::Comp` + `($)`/`(&)`, builtins flip/const/curry/uncurry/until/
+  zipWith3, **bug fix arity `zipWith`** (partial application panic)
+- lang: 372 → 398 test
+
+### Distribusi — CI & pematangan (sesi utama)
+- `publish-npm.yml`: job `build-artifacts` matrix — macOS aarch64/x64,
+  Windows x64, Linux x64 musl (artifact per platform, tidak mengubah
+  jalur stage linux-gnu)
+- npm/JSR README platform section jujur (artifact CI vs optionalDependencies
+  menyusul); versi 1.0.5 di semua manifest + `VERSION` JSR
+- Hygiene: **semua warning clippy workspace = 0** (16 lint lang lama +
+  11 render + doc lints dibersihkan, termasuk fix structur `while let`
+  pascal & collapse if perl — perilaku dipertahankan)
+- Binding napi: `glyph_count_of` + arm `MathNode::Table`; smoke test
+  addon 1.0.5 dijalankan nyata — hijau
+
+### Verifikasi end-to-end
+- `cargo test --workspace`: **1032 test & doctest hijau, 0 gagal**
+  (core 153, math 307, lang 398, scene 82, render 71, cli 9,
+  bindings 8, doc-test 4+)
+- `cargo clippy --workspace`: 0 warning/error
+- `cargo check -p remanim-render --features opengl,vulkan` bersih
+- npm smoke (addon 1.0.5) + `jsr publish --dry-run` + `npm pack --dry-run`
+  hijau

@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const r = require('../index.js');
-assert.equal(r.version(), '1.0.4');
+assert.equal(r.version(), '1.0.5');
 assert.equal(r.lineLength(0,0,0,3,4,0), 5);
 assert.equal(r.circleCurveCount(1), 8);
 assert.deepEqual(r.cubicBezierPoint(0,0,0, 1,0,0, 1,1,0, 2,1,0, 0.5), [1,0.5,0]);

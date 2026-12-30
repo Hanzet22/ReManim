@@ -71,7 +71,7 @@ if (!g.Deno) {
 }
 
 Deno.test("package version and geometry", () => {
-  assertEquals(VERSION, "1.0.4");
+  assertEquals(VERSION, "1.0.5");
   assertEquals(version(), VERSION);
   assertEquals(lineLength(0,0,0,3,4,0), 5);
   assertEquals(midpoint([0,0,0],[2,4,6]), [1,2,3]);

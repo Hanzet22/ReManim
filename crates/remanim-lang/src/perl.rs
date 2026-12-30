@@ -965,9 +965,7 @@ impl Parser {
     fn parse_and_rest(&mut self, mut lhs: Expr) -> Result<Expr, LangError> {
         loop {
             let line = self.line();
-            let op = if self.eat_kw("and") {
-                BinOp::And
-            } else if self.eat_sym("&&") {
+            let op = if self.eat_kw("and") || self.eat_sym("&&") {
                 BinOp::And
             } else {
                 break;
@@ -2205,7 +2203,7 @@ impl Interp {
             "sort" => {
                 let items = self.eval_args_flat(args, line)?;
                 let mut items = items;
-                items.sort_by(|x, y| self.to_str(x).cmp(&self.to_str(y)));
+                items.sort_by_key(|x| self.to_str(x));
                 Ok(Value::List(items))
             }
             "map" | "grep" => Err(self.err(

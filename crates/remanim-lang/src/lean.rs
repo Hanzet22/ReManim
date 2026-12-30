@@ -1203,7 +1203,7 @@ fn call_fn(
                     ));
                 }
                 let mut env2 = HashMap::new();
-                for ((p, pty), v) in d.params.iter().zip(vals.into_iter()) {
+                for ((p, pty), v) in d.params.iter().zip(vals) {
                     let cv = coerce_to(*pty, v)
                         .map_err(|m| lerr(r.src, pos, format!("argumen '{p}': {m}")))?;
                     env2.insert(p.clone(), cv);

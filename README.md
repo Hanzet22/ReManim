@@ -8,10 +8,36 @@ ReManim is a Rust-first vector animation engine inspired by Manim Community Edit
 - JSR: [@hanzet22/remanim](https://jsr.io/@hanzet22/remanim)
 - Rust crates: [crates.io search](https://crates.io/search?q=remanim)
 
-**v1.0.4** ships the synchronized API across all three registries
-(1.0.0–1.0.3 are immutable on npm). New in 1.0.4 — see
+**v1.0.5** ships the synchronized API across all three registries
+(1.0.0–1.0.4 are immutable on npm). New in 1.0.5 — see
 [docs/COVERAGE.md](docs/COVERAGE.md) for the full feature-parity matrix
 against ManimCE & ManimGL:
+
+- **Core**: `VectorField` (port of ManimCE `ArrowVectorField` — grid
+  sampling, clamped `length_func`, per-arrow color gradient, builder API).
+- **Math mobjects**: `Table` / `MathTable` (TextRenderer/MathTex cells,
+  column alignment, internal + optional outer grid lines, highlight
+  accessors) and `\genfrac` (incl. barless rule-0 stacks), extensible
+  arrows `\xrightarrow`/`\xleftarrow` (full optional-argument grammar).
+- **MathML fidelity**: `mfrac@linethickness` (barless stacks),
+  `mspace` dimensional widths (em/ex/px/pt/cm/mm/in + named spaces),
+  `mtable@columnalign/rowalign`, plus a systematic LaTeX↔MathML
+  round-trip suite (binom/delimiter/brace/boxed collapse — matrices,
+  binom, aligned, over/underbrace now round-trip exactly).
+- **Scene**: `ChangingDecimal` / `ChangeDecimalToValue` (tracker-driven
+  number animations with pluggable content providers),
+  `lagged_start_map`, and 3D camera animation — `animate_camera`,
+  `turntable_spin`, `CameraParams::tween` (shortest-arc theta, phi
+  clamp), `CameraTracker`.
+- **Languages**: Haskell full fixity ladder + operator sections +
+  composition (`(.)`/`($)`/`(&)`, `flip`/`const`/`curry`/`uncurry`/
+  `until`/`zipWith3`); J appose `&:` atop `@:`, identity verbs `[ ]`
+  inside trains.
+- **npm**: CI now builds binary artifacts for macOS (aarch64/x64),
+  Windows x64 and Linux musl on every tag (the published package stays
+  Linux x64 glibc via staged publishing).
+
+New in 1.0.4 (previous release):
 
 - **GPU backends matured (feature-gated)**: `GlConfig` (MSAA with
   sample clamping, straight/premultiplied alpha, mesh batching) and the

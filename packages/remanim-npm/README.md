@@ -1,6 +1,6 @@
 # @hg-base-org/remanim
 
-Native N-API geometry, animation, and math-language primitives for ReManim **v1.0.4**.
+Native N-API geometry, animation, and math-language primitives for ReManim **v1.0.5**.
 
 ## Install
 
@@ -74,7 +74,14 @@ Bézier functions accept four control points as twelve numeric coordinates follo
 
 ## Platform support
 
-v1.0.3 builds a Linux x64 GNU/glibc native binary. Other operating systems and architectures are not shipped in this version.
+The published package ships a Linux x64 GNU/glibc native binary. Since
+v1.0.5, CI additionally builds **binary artifacts** for macOS (aarch64 +
+x64), Windows x64, and Linux x64 musl on every tag/workflow-dispatch (see
+the `build-artifacts` matrix in `.github/workflows/publish-npm.yml`) —
+grab them from the workflow run artifacts. Publishing those platforms as
+installable optionalDependencies is planned for a later release; until
+then, macOS/Windows users can build from source (`cargo build --release
+-p remanim-node`) or download the matching artifact.
 
 ## Scope
 
