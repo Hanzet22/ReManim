@@ -1,6 +1,6 @@
 # @hanzet22/remanim
 
-Dependency-free TypeScript geometry, animation, and math-language formatting primitives for ReManim **v1.0.4**.
+Dependency-free TypeScript geometry, animation, and math-language formatting primitives for ReManim **v1.0.5**.
 
 ## Install
 

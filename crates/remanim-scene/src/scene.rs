@@ -177,6 +177,7 @@ impl Scene {
     ///    `t / total_duration` (updaters bisa menggeser mobjects dulu);
     /// 2. bangun timeline frame dari state mobjects hasil updater;
     /// 3. hitung kamera efektif (interpolasi [`Animation::MoveCamera`]).
+    ///
     /// Tanpa proyeksi titik — lihat [`Scene::render_frame`].
     pub fn frame_at_time(&mut self, t: f32, dt: f32) -> FrameState {
         let total = self.total_duration() as f64;

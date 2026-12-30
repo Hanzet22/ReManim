@@ -1,6 +1,6 @@
 # @hg-base-org/remanim
 
-Native N-API geometry, animation, and math-language primitives for ReManim **v1.0.4**.
+Native N-API geometry, animation, and math-language primitives for ReManim **v1.0.5**.
 
 ## Install
 
