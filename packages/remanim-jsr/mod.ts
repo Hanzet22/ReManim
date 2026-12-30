@@ -12,7 +12,7 @@
  * line, rate functions lanjutan (`squish`, `runningStart`) dan palet
  * warna Manim lengkap (`MANIM_COLORS`, `interpolateColor`, `colorGradient`).
  */
-export const VERSION = "1.0.4";
+export const VERSION = "1.0.5";
 export function version(): string { return VERSION; }
 
 export type Point3 = readonly [number, number, number];
