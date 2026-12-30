@@ -79,6 +79,52 @@ impl MathTex {
         })
     }
 
+    /// Render beberapa formula sekaligus, ditumpuk vertikal dan
+    /// ter-center di origin — padanan beberapa baris MathTex / `\begin{aligned}`.
+    /// Jarak antar baris mengikuti tinggi baris tertinggi.
+    /// Satu submobject per baris (untuk animasi per-baris).
+    pub fn from_lines(lines: &[&str], color: Rgba) -> Result<Self, MathError> {
+        let mut line_vms = Vec::new();
+        for line in lines {
+            // tiap baris di-render lalu di-center di origin
+            let m = Self::with_color(line, color)?;
+            line_vms.push(m.vm);
+        }
+        let n = line_vms.len();
+        // satu baris: identik dengan MathTex::new (submobject per glyph)
+        if n == 1 {
+            return Ok(Self {
+                vm: line_vms.remove(0),
+                source: lines[0].to_string(),
+            });
+        }
+        // langkah vertikal = tinggi baris tertinggi + jarak antar baris
+        let max_h = line_vms
+            .iter()
+            .map(|v| v.height())
+            .fold(0.0f32, f32::max);
+        let step = max_h * 1.35 + 1e-3;
+        let total = step * (n.saturating_sub(1)) as f32;
+        let family: Vec<VMobject> = line_vms
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut v)| {
+                // baris pertama paling atas, turun ke bawah
+                let y = total / 2.0 - i as f32 * step;
+                v.shift(remanim_core::point::Point3D::new(0.0, y, 0.0));
+                v
+            })
+            .collect();
+        let mut vm = VMobject::vgroup(family);
+        // center keseluruhan tumpukan
+        let c = vm.center();
+        vm.shift(-c);
+        Ok(Self {
+            vm,
+            source: lines.join(" \\\\ "),
+        })
+    }
+
     /// Ambil VMobject (untuk scene.add / animasi).
     pub fn into_vmobject(self) -> VMobject {
         self.vm
@@ -228,5 +274,101 @@ mod tests {
                 .unwrap_or_else(|e| panic!("render gagal untuk {tex_src}: {e}"));
             assert!(m.len() > 0, "{tex_src} harus punya submobject");
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Simbol & perintah baru v1.0.4 lewat mobject MathTex penuh
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn mathtex_boxed_renders() {
+        let m = MathTex::new(r"\boxed{E = mc^2}").expect("boxed render gagal");
+        assert!(m.len() > 4, "boxed = {n} glyph", n = m.len());
+        // kotak keliling: bbox lebih lebar dari isi saja (garis + padding)
+        let isi = MathTex::new(r"E = mc^2").unwrap();
+        assert!(
+            m.vm.width() > isi.vm.width(),
+            "boxed {:?} harus lebih lebar dari isi {:?}",
+            m.vm.width(),
+            isi.vm.width()
+        );
+    }
+
+    #[test]
+    fn mathtex_new_symbols_render() {
+        for tex_src in [
+            r"\top \bot \therefore \because",
+            r"\dashrightarrow \looparrowright \multimap \leftrightsquigarrow",
+            r"\begin{pmatrix} \oslash & \boxplus \\ \circledast & \intercal \end{pmatrix}",
+            r"\leqslant \subsetneq \varnothing \blacklozenge \bigstar",
+            r"\mathcal{L}(f) = \int_{0}^{\infty} f(t) e^{-st} \, dt",
+            r"\sum_{\substack{i<j \\ k>0}} \oslash_i",
+            r"x \equiv a \pmod{p} \qquad y \coloneqq f'(x)",
+        ] {
+            let m = MathTex::new(tex_src)
+                .unwrap_or_else(|e| panic!("render gagal untuk {tex_src}: {e}"));
+            assert!(m.len() > 0, "{tex_src} harus punya submobject");
+        }
+    }
+
+    #[test]
+    fn mathtex_bmod_pmod_render() {
+        let m = MathTex::new(r"5 \bmod 3 = 2").expect("bmod render gagal");
+        assert!(m.len() > 4, "bmod = {}", m.len());
+        let m2 = MathTex::new(r"a \equiv 1 \pmod{2}").expect("pmod render gagal");
+        assert!(m2.len() > 6, "pmod = {}", m2.len());
+    }
+
+    // ------------------------------------------------------------------
+    // MathTex::from_lines (v1.0.4)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn mathtex_from_lines_stacks_vertically() {
+        let satu = MathTex::from_lines(&["x + y"], Rgba::WHITE).expect("render gagal");
+        let tiga = MathTex::from_lines(
+            &["x + y", "a^2 + b^2 = c^2", r"\sum_{i=1}^{n} i"],
+            Rgba::WHITE,
+        )
+        .expect("render gagal");
+        assert!(
+            tiga.vm.height() > satu.vm.height() * 1.5,
+            "3 baris harus lebih tinggi: {} vs {}",
+            tiga.vm.height(),
+            satu.vm.height()
+        );
+        let c = tiga.vm.center();
+        assert!(c.length() < 1.0, "tumpukan harus ter-center: {:?}", c);
+        assert_eq!(
+            tiga.vm.submobjects.len(),
+            3,
+            "satu submobject per baris"
+        );
+        // lebar tumpukan ~ lebar baris terlebar
+        assert!(tiga.vm.width() >= satu.vm.width() * 0.5);
+    }
+
+    #[test]
+    fn mathtex_from_lines_single_line_matches_new() {
+        let a = MathTex::from_lines(&["x^2"], Rgba::WHITE).unwrap();
+        let b = MathTex::new("x^2").unwrap();
+        assert_eq!(a.len(), b.len(), "1 baris == MathTex::new");
+    }
+
+    #[test]
+    fn mathtex_from_lines_error_propagates() {
+        assert!(MathTex::from_lines(&["ok", r"\badcmd"], Rgba::WHITE).is_err());
+    }
+
+    #[test]
+    fn mathtex_from_lines_respects_color() {
+        let m = MathTex::from_lines(&["a", "b"], Rgba::RED).expect("render gagal");
+        // warna merah harus diterapkan ke glyph baris-baris
+        let child = &m.vm.submobjects[0].submobjects[0];
+        assert!(
+            (child.fill_color.r - 0.9).abs() < 1e-6 && (child.fill_color.g - 0.3).abs() < 1e-6,
+            "fill = {:?}",
+            child.fill_color
+        );
     }
 }

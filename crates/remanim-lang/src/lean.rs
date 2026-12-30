@@ -1,26 +1,28 @@
-//! Checker/evaluator **Lean 4** subset aritmetika `Nat` untuk ReManim.
+//! Checker/evaluator **Lean 4** subset aritmetika `Nat`/`Int` untuk ReManim.
 //!
 //! Subset yang didukung:
 //! - `def name (x : Nat) ... : Nat := expr` (rekursi via `if-then-else`),
-//!   konstanta nullary `def x : Nat := 5`
+//!   konstanta nullary `def x : Nat := 5`; tipe param/return `Nat` **atau**
+//!   `Int` (aritmetika Int tidak truncated pada subtraksi)
 //! - `#eval expr` — evaluasi dan laporkan nilai
 //! - `theorem name (n : Nat) : lhs = rhs := by simp` / `:= by native_decide` /
 //!   `:= rfl` dan `example` — isi tactic `by` diabaikan (perlakukan sebagai
 //!   "cek kernel-lite")
-//! - Evaluator Nat: literal, `+ - * / % ^`, `Nat.succ`, `Nat.pred`,
-//!   `Nat.sub` (truncated di 0), `Nat.add/mul/min/max/div/modulo`,
-//!   `Nat.zero`/`Nat.one`, `min`/`max`, `if-then-else`
+//! - Evaluator: literal, unary minus (`-1` -> Int), `+ - * / % ^`,
+//!   `Nat.succ`, `Nat.pred`, `Nat.sub` (truncated di 0),
+//!   `Nat.add/mul/min/max/div/modulo`, `Nat.zero`/`Nat.one`, `Nat.decEq`/
+//!   `Nat.decLe`/`Nat.decLt` (Bool), `decide (prop)`, `min`/`max`,
+//!   `if-then-else`
 //!
 //! **Kernel-lite verifikasi** untuk `theorem t : lhs = rhs`:
 //! - bila kedua sisi konkret: bandingkan hasil evaluasi;
 //! - bila ada variabel bebas: cek kesetaraan sintaktik, lalu normalisasi
-//!   kanonik (polinomial Nat) untuk identitas terkenal: `x + 0`, `0 + x`,
+//!   kanonik (polinomial) untuk identitas terkenal: `x + 0`, `0 + x`,
 //!   `x * 1`, `1 * x`, `x - 0`, `x * 0`, `0 * x`, `x + x = 2 * x`,
 //!   komutativitas & asosiativitas `+`/`*`. Bukan solver umum: hanya klaim
 //!   `Verified` bila rule cocok; selain itu `Failed (<alasan>)`.
 //!
-//! Tipe hanya `Nat` (`Int` -> error jelas). Error parse memuat posisi byte &
-//! nomor baris sumber.
+//! Error parse memuat posisi byte & nomor baris sumber.
 
 use std::collections::{HashMap, HashSet};
 
@@ -137,13 +139,22 @@ fn lex_lean_line(src: &str, start: usize, end: usize) -> Result<Vec<LT2>, LangEr
 
 // ============================= AST =============================
 
-/// Jenis node ekspresi Nat.
+/// Tipe numerik subset: Nat (>= 0, sub truncated) atau Int (bebas).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NumTy {
+    Nat,
+    Int,
+}
+
+/// Jenis node ekspresi Nat/Int.
 #[derive(Debug, Clone, PartialEq)]
 enum LK {
     Num(i64),
     Var(String),
     /// Operator biner: `+ - * / % ^ = == != < > <= >= && ||`.
     Bin(String, Box<LN>, Box<LN>),
+    /// Unary minus: `-e` (menghasilkan Int).
+    Neg(Box<LN>),
     /// Pemanggilan fungsi bernama (`Nat.succ x`, `fact (n - 1)`, `min a b`).
     Call(String, Vec<LN>),
     If(Box<LN>, Box<LN>, Box<LN>),
@@ -160,7 +171,8 @@ struct LN {
 #[derive(Debug, Clone)]
 struct LDef {
     name: String,
-    params: Vec<String>,
+    /// Parameter dengan tipe deklarasinya.
+    params: Vec<(String, NumTy)>,
     body: LN,
     pos: usize,
 }
@@ -174,7 +186,7 @@ enum LStmt {
         name: String,
         /// Bila true -> `example` (bukan `theorem`).
         is_example: bool,
-        params: Vec<String>,
+        params: Vec<(String, NumTy)>,
         lhs: LN,
         rhs: LN,
     },
@@ -281,20 +293,18 @@ impl<'a> LP<'a> {
         }
     }
 
-    /// Validasi anotasi tipe: hanya `Nat` (alias `Int` -> error jelas).
-    fn expect_nat_type(&mut self) -> Result<(), LangError> {
-        let (ty, pos) = self.expect_ident("tipe (Nat)")?;
-        if ty == "Nat" {
-            Ok(())
-        } else if ty == "Int" {
-            Err(self.err(pos, "type Int not supported in this subset"))
-        } else {
-            Err(self.err(pos, format!("type '{ty}' not supported in this subset")))
+    /// Parse anotasi tipe numerik: `Nat` atau `Int`.
+    fn expect_num_type(&mut self) -> Result<NumTy, LangError> {
+        let (ty, pos) = self.expect_ident("tipe (Nat/Int)")?;
+        match ty.as_str() {
+            "Nat" => Ok(NumTy::Nat),
+            "Int" => Ok(NumTy::Int),
+            _ => Err(self.err(pos, format!("type '{ty}' not supported in this subset"))),
         }
     }
 
-    /// Parse parameter `(x : Nat)`.
-    fn parse_params(&mut self) -> Result<Vec<String>, LangError> {
+    /// Parse parameter `(x : Nat)` / `(x : Int)`.
+    fn parse_params(&mut self) -> Result<Vec<(String, NumTy)>, LangError> {
         let mut params = Vec::new();
         while self.at_sym("(") {
             self.bump();
@@ -303,9 +313,9 @@ impl<'a> LP<'a> {
                 return Err(self.err(npos, "parse error: kata kunci tidak bisa menjadi parameter"));
             }
             self.expect_sym(":")?;
-            self.expect_nat_type()?;
+            let ty = self.expect_num_type()?;
             self.expect_sym(")")?;
-            params.push(name);
+            params.push((name, ty));
         }
         Ok(params)
     }
@@ -459,10 +469,13 @@ impl<'a> LP<'a> {
                 self.expect_sym(")")?;
                 Ok(e)
             }
-            LTok::Sym("-") => Err(self.err(
-                pos,
-                "parse error: unary minus tidak valid untuk Nat (Lean Nat tidak punya negatif)",
-            )),
+            // Unary minus: `-e` -> Int (aplikasi fungsi mengikat lebih kuat,
+            // gaya Lean: `-fact 3` = `-(fact 3)`).
+            LTok::Sym("-") => {
+                self.bump();
+                let inner = self.parse_app()?;
+                Ok(LN { k: LK::Neg(Box::new(inner)), pos })
+            }
             _ => Err(self.err(pos, format!("parse error: token tidak terduga {tok:?}"))),
         }
     }
@@ -482,7 +495,7 @@ fn parse_stmt(toks: &[LT2], src: &str) -> Result<LStmt, LangError> {
             }
             let params = p.parse_params()?;
             if p.eat_sym(":") {
-                p.expect_nat_type()?;
+                p.expect_num_type()?;
             }
             p.expect_sym(":=")?;
             let body = p.parse_expr()?;
@@ -680,6 +693,7 @@ fn collect_vars(e: &LN, out: &mut HashSet<String>) {
             collect_vars(a, out);
             collect_vars(b, out);
         }
+        LK::Neg(a) => collect_vars(a, out),
         LK::Call(_, args) => {
             for a in args {
                 collect_vars(a, out);
@@ -737,6 +751,10 @@ fn canon(e: &LN, defs: &HashMap<String, LDef>) -> Result<Canon, String> {
                 },
                 _ => Err(format!("operator '{op}' bukan kesamaan aritmetika")),
             }
+        }
+        LK::Neg(a) => {
+            let _ = canon(a, defs)?;
+            Err("negasi simbolik (Int) di luar set identitas kernel-lite".to_string())
         }
         LK::Call(name, args) => {
             let mut cs: Vec<Option<i64>> = Vec::with_capacity(args.len());
@@ -826,11 +844,25 @@ fn canon(e: &LN, defs: &HashMap<String, LDef>) -> Result<Canon, String> {
 
 // ============================= Evaluator Nat =============================
 
-/// Nilai dinamis Lean subset: Nat atau Bool (untuk kondisi `if`).
+/// Nilai dinamis Lean subset: Nat, Int, atau Bool (untuk kondisi `if`).
 #[derive(Debug, Clone, PartialEq)]
 enum LV {
     N(i64),
+    I(i64),
     B(bool),
+}
+
+impl LV {
+    /// Tampilan ringkas untuk pesan verdict.
+    fn show(&self) -> String {
+        match self {
+            LV::N(n) | LV::I(n) => n.to_string(),
+            LV::B(b) => b.to_string(),
+        }
+    }
+    fn is_int(&self) -> bool {
+        matches!(self, LV::I(_))
+    }
 }
 
 /// Konteks evaluasi (budget langkah).
@@ -864,6 +896,11 @@ impl<'a> Runner<'a> {
 fn nat_of(v: &LV, what: &str, pos: usize, src: &str) -> Result<i64, LangError> {
     match v {
         LV::N(n) => Ok(*n),
+        LV::I(_) => Err(lerr(
+            src,
+            pos,
+            format!("type mismatch: {what} mengharapkan Nat, mendapat Int"),
+        )),
         _ => Err(lerr(
             src,
             pos,
@@ -872,7 +909,54 @@ fn nat_of(v: &LV, what: &str, pos: usize, src: &str) -> Result<i64, LangError> {
     }
 }
 
-/// Evaluasi ekspresi Nat subset Lean.
+/// Angka Nat/Int apa pun (untuk operator polimorfik).
+fn num_of(v: &LV, what: &str, pos: usize, src: &str) -> Result<i64, LangError> {
+    match v {
+        LV::N(n) | LV::I(n) => Ok(*n),
+        _ => Err(lerr(
+            src,
+            pos,
+            format!("type mismatch: {what} mengharapkan numerik, mendapat Bool"),
+        )),
+    }
+}
+
+/// Bangun nilai hasil: Int bila salah satu operand Int, selain itu Nat.
+fn mk_num(v: i64, int_result: bool) -> LV {
+    if int_result {
+        LV::I(v)
+    } else {
+        LV::N(v)
+    }
+}
+
+/// Kesetaraan numerik lintas Nat/Int (subset ini tidak mengetik ekspresi,
+/// jadi `(-1 + 1 : Int) = (0 : Nat)` dinilai benar secara numerik).
+fn lv_eq(a: &LV, b: &LV) -> bool {
+    match (a, b) {
+        (LV::B(x), LV::B(y)) => x == y,
+        (LV::N(x) | LV::I(x), LV::N(y) | LV::I(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// Konversi nilai ke tipe parameter deklarasi (Nat coerces ke Int; Int ke
+/// Nat hanya bila >= 0).
+fn coerce_to(ty: NumTy, v: LV) -> Result<LV, String> {
+    match (ty, v) {
+        (NumTy::Nat, n @ LV::N(_)) => Ok(n),
+        (NumTy::Nat, LV::I(n)) if n >= 0 => Ok(LV::N(n)),
+        (NumTy::Nat, LV::I(n)) => Err(format!(
+            "type mismatch: parameter Nat menerima Int negatif ({n})"
+        )),
+        (NumTy::Nat, LV::B(_)) => Err("type mismatch: mengharapkan Nat, mendapat Bool".into()),
+        (NumTy::Int, LV::N(n)) => Ok(LV::I(n)),
+        (NumTy::Int, i @ LV::I(_)) => Ok(i),
+        (NumTy::Int, LV::B(_)) => Err("type mismatch: mengharapkan Int, mendapat Bool".into()),
+    }
+}
+
+/// Evaluasi ekspresi Nat/Int subset Lean.
 fn leval(
     e: &LN,
     env: &HashMap<String, LV>,
@@ -881,6 +965,13 @@ fn leval(
     r.tick(e.pos)?;
     match &e.k {
         LK::Num(v) => Ok(LV::N(*v)),
+        LK::Neg(a) => {
+            let v = leval(a, env, r)?;
+            let n = num_of(&v, "unary '-'", a.pos, r.src)?;
+            n.checked_neg().map(LV::I).ok_or_else(|| {
+                lerr(r.src, e.pos, "runtime error: Nat arithmetic overflow")
+            })
+        }
         LK::Var(name) => {
             if let Some(v) = env.get(name) {
                 return Ok(v.clone());
@@ -916,35 +1007,44 @@ fn leval(
             let vb = leval(b, env, r)?;
             match op.as_str() {
                 "+" | "*" | "/" | "%" | "-" | "^" => {
-                    let x = nat_of(&va, &format!("'{op}'"), a.pos, r.src)?;
-                    let y = nat_of(&vb, &format!("'{op}'"), b.pos, r.src)?;
+                    let x = num_of(&va, &format!("'{op}'"), a.pos, r.src)?;
+                    let y = num_of(&vb, &format!("'{op}'"), b.pos, r.src)?;
+                    let int_result = va.is_int() || vb.is_int();
+                    let overflow = || {
+                        lerr(r.src, e.pos, "runtime error: Nat arithmetic overflow")
+                    };
                     match op.as_str() {
-                        "+" => x.checked_add(y).map(LV::N).ok_or_else(|| {
-                            lerr(r.src, e.pos, "runtime error: Nat arithmetic overflow")
-                        }),
-                        "*" => x.checked_mul(y).map(LV::N).ok_or_else(|| {
-                            lerr(r.src, e.pos, "runtime error: Nat arithmetic overflow")
-                        }),
-                        // Lean Nat.sub truncated di 0.
-                        "-" => Ok(LV::N((x - y).max(0))),
+                        "+" => x.checked_add(y).map(|v| mk_num(v, int_result)).ok_or_else(overflow),
+                        "*" => x.checked_mul(y).map(|v| mk_num(v, int_result)).ok_or_else(overflow),
+                        // Nat-Nat: Lean Nat.sub truncated di 0; libatkan Int
+                        // -> subtraksi penuh.
+                        "-" => {
+                            if int_result {
+                                x.checked_sub(y).map(|v| mk_num(v, true)).ok_or_else(overflow)
+                            } else {
+                                Ok(LV::N((x - y).max(0)))
+                            }
+                        }
                         // Lean: div/mod by zero terdefinisi (0 dan x).
-                        "/" => Ok(LV::N(if y == 0 { 0 } else { x / y })),
-                        "%" => Ok(LV::N(if y == 0 { x } else { x % y })),
+                        "/" => Ok(mk_num(if y == 0 { 0 } else { x / y }, int_result)),
+                        "%" => Ok(mk_num(if y == 0 { x } else { x % y }, int_result)),
                         _ => {
-                            let k = u32::try_from(y).map_err(|_| {
+                            // Eksponen harus Nat (bila Int -> error tipe).
+                            let k = nat_of(&vb, "eksponen '^'", b.pos, r.src)?;
+                            let ku = u32::try_from(k).map_err(|_| {
                                 lerr(r.src, e.pos, "runtime error: eksponen '^' terlalu besar")
                             })?;
-                            x.checked_pow(k).map(LV::N).ok_or_else(|| {
-                                lerr(r.src, e.pos, "runtime error: Nat arithmetic overflow")
-                            })
+                            x.checked_pow(ku)
+                                .map(|v| mk_num(v, int_result))
+                                .ok_or_else(overflow)
                         }
                     }
                 }
-                "=" | "==" => Ok(LV::B(va == vb)),
-                "!=" => Ok(LV::B(va != vb)),
+                "=" | "==" => Ok(LV::B(lv_eq(&va, &vb))),
+                "!=" => Ok(LV::B(!lv_eq(&va, &vb))),
                 "<" | "<=" | ">" | ">=" => {
-                    let x = nat_of(&va, &format!("'{op}'"), a.pos, r.src)?;
-                    let y = nat_of(&vb, &format!("'{op}'"), b.pos, r.src)?;
+                    let x = num_of(&va, &format!("'{op}'"), a.pos, r.src)?;
+                    let y = num_of(&vb, &format!("'{op}'"), b.pos, r.src)?;
                     Ok(LV::B(match op.as_str() {
                         "<" => x < y,
                         "<=" => x <= y,
@@ -1061,6 +1161,33 @@ fn call_fn(
             want(2)?;
             Ok(LV::N(nat(0)?.max(nat(1)?)))
         }
+        // decidability-style checks (Bool)
+        "decide" => {
+            want(1)?;
+            match &vals[0] {
+                LV::B(b) => Ok(LV::B(*b)),
+                other => Err(lerr(
+                    r.src,
+                    pos,
+                    format!(
+                        "type mismatch: decide mengharapkan Prop (Bool), mendapat {:?}",
+                        other
+                    ),
+                )),
+            }
+        }
+        "Nat.decEq" => {
+            want(2)?;
+            Ok(LV::B(nat(0)? == nat(1)?))
+        }
+        "Nat.decLe" => {
+            want(2)?;
+            Ok(LV::B(nat(0)? <= nat(1)?))
+        }
+        "Nat.decLt" => {
+            want(2)?;
+            Ok(LV::B(nat(0)? < nat(1)?))
+        }
         _ => {
             if let Some(d) = r.defs.get(name) {
                 if d.params.len() != vals.len() {
@@ -1076,8 +1203,10 @@ fn call_fn(
                     ));
                 }
                 let mut env2 = HashMap::new();
-                for (p, v) in d.params.iter().zip(vals.into_iter()) {
-                    env2.insert(p.clone(), v);
+                for ((p, pty), v) in d.params.iter().zip(vals.into_iter()) {
+                    let cv = coerce_to(*pty, v)
+                        .map_err(|m| lerr(r.src, pos, format!("argumen '{p}': {m}")))?;
+                    env2.insert(p.clone(), cv);
                 }
                 return leval(&d.body, &env2, r);
             }
@@ -1096,7 +1225,7 @@ fn call_fn(
 fn check_prop(
     name: &str,
     is_example: bool,
-    params: &[String],
+    params: &[(String, NumTy)],
     lhs: &LN,
     rhs: &LN,
     defs: &HashMap<String, LDef>,
@@ -1105,18 +1234,22 @@ fn check_prop(
     let mut vars = HashSet::new();
     collect_vars(lhs, &mut vars);
     collect_vars(rhs, &mut vars);
-    let pset: HashSet<&String> = params.iter().collect();
+    let pset: HashSet<&String> = params.iter().map(|(p, _)| p).collect();
     let has_free = vars.iter().any(|v| pset.contains(v));
     let verdict = if !has_free {
-        // Kedua sisi konkret: bandingkan evaluasi (semantik Nat penuh).
+        // Kedua sisi konkret: bandingkan evaluasi (semantik Nat/Int penuh).
         let mut r = Runner::new(defs, src);
         let empty = HashMap::new();
         let a = leval(lhs, &empty, &mut r)?;
         let b = leval(rhs, &empty, &mut r)?;
-        if a == b {
+        if lv_eq(&a, &b) {
             "Verified".to_string()
         } else {
-            format!("Failed (lhs mengevaluasi ke {a:?}, rhs ke {b:?})")
+            format!(
+                "Failed (lhs mengevaluasi ke {}, rhs ke {})",
+                a.show(),
+                b.show()
+            )
         }
     } else {
         // Variabel bebas: semua identifier harus parameter theorem.
@@ -1190,7 +1323,7 @@ fn run(source: &str) -> Result<Vec<(String, LangValue)>, LangError> {
 
 fn to_lang(v: &LV) -> LangValue {
     match v {
-        LV::N(n) => LangValue::Int(*n),
+        LV::N(n) | LV::I(n) => LangValue::Int(*n),
         LV::B(b) => LangValue::Bool(*b),
     }
 }
@@ -1449,11 +1582,9 @@ mod tests {
     }
 
     #[test]
-    fn err_type_int_not_supported() {
-        let e = lerr_of("def f (x : Int) : Int := x");
-        assert_eq!(e.message, "type Int not supported in this subset");
-        let e = lerr_of("theorem t (n : Int) : n = n := rfl");
-        assert!(e.message.contains("Int not supported"));
+    fn err_bool_type_not_supported() {
+        let e = lerr_of("def f (x : Bool) : Nat := x");
+        assert!(e.message.contains("not supported in this subset"), "msg: {}", e.message);
     }
 
     #[test]
@@ -1471,9 +1602,85 @@ mod tests {
     }
 
     #[test]
-    fn err_negative_literal() {
-        let e = lerr_of("#eval -1");
-        assert!(e.message.contains("unary minus"), "msg: {}", e.message);
+    fn negative_literal_is_int() {
+        // `-1` kini literal Int via unary minus (bukan error).
+        assert_eq!(lev("#eval -1"), LangValue::Int(-1));
+        // negasi ganda; `3 - 5` (Nat) tetap truncated -> `-(3 - 5)` = 0.
+        assert_eq!(lev("#eval -(-5)"), LangValue::Int(5));
+        assert_eq!(lev("#eval - (3 - 5)"), LangValue::Int(0));
+    }
+
+    // ---- Int arithmetic ----
+
+    #[test]
+    fn int_unary_minus_and_mixed_arith() {
+        assert_eq!(lev("#eval -3 + 3"), LangValue::Int(0));
+        assert_eq!(lev("#eval -3 * -2"), LangValue::Int(6));
+        assert_eq!(lev("#eval -2 - 3"), LangValue::Int(-5));
+    }
+
+    #[test]
+    fn int_param_no_truncation() {
+        let v = lev("def decr (x : Int) : Int := x - 10\n#eval decr 3");
+        assert_eq!(v, LangValue::Int(-7));
+        // Nat-Nat tetap truncated di 0
+        assert_eq!(lev("#eval 3 - 10"), LangValue::Int(0));
+    }
+
+    #[test]
+    fn int_param_coercion() {
+        // Nat literal coerces ke Int param.
+        let v = lev("def sq (x : Int) : Int := x * x\n#eval sq 4");
+        assert_eq!(v, LangValue::Int(16));
+        // Int negatif ke param Nat -> type error.
+        let e = lerr_of("def f (x : Nat) : Nat := x\n#eval f (-3)");
+        assert!(e.message.contains("negatif"), "msg: {}", e.message);
+    }
+
+    #[test]
+    fn int_if_and_comparisons() {
+        let v = lev("def clamp (x : Int) : Int := if x < 0 then 0 else x\n#eval clamp (-5)");
+        assert_eq!(v, LangValue::Int(0));
+        assert_eq!(lev("#eval if -3 < 0 then 1 else 2"), LangValue::Int(1));
+    }
+
+    #[test]
+    fn int_theorem_concrete() {
+        assert_eq!(thm("theorem t : -2 * 3 = -6 := by simp"), "theorem t: Verified");
+        assert_eq!(thm("theorem t : -1 + 1 = 0 := rfl"), "theorem t: Verified");
+    }
+
+    // ---- Nat.decEq / decide / Nat.add qualified ----
+
+    #[test]
+    fn nat_dec_eq_le_lt() {
+        assert_eq!(lev("#eval Nat.decEq 2 2"), LangValue::Bool(true));
+        assert_eq!(lev("#eval Nat.decEq 2 3"), LangValue::Bool(false));
+        assert_eq!(lev("#eval Nat.decLe 2 2"), LangValue::Bool(true));
+        assert_eq!(lev("#eval Nat.decLt 2 3"), LangValue::Bool(true));
+        assert_eq!(lev("#eval Nat.decLt 3 2"), LangValue::Bool(false));
+    }
+
+    #[test]
+    fn decide_prop() {
+        assert_eq!(lev("#eval decide (2 + 2 = 4)"), LangValue::Bool(true));
+        assert_eq!(lev("#eval decide (3 < 2)"), LangValue::Bool(false));
+    }
+
+    #[test]
+    fn nat_qualified_add_mul() {
+        assert_eq!(lev("#eval Nat.add 2 3"), LangValue::Int(5));
+        assert_eq!(lev("#eval Nat.mul 3 4"), LangValue::Int(12));
+        assert_eq!(lev("#eval Nat.add 2 (Nat.mul 3 4)"), LangValue::Int(14));
+    }
+
+    #[test]
+    fn rfl_symbolic_reflexivity() {
+        assert_eq!(thm("theorem t (n : Nat) : n = n := rfl"), "theorem t: Verified");
+        assert_eq!(
+            thm("theorem t (a : Nat) (b : Nat) : a + b = a + b := rfl"),
+            "theorem t: Verified"
+        );
     }
 
     #[test]
@@ -1524,4 +1731,3 @@ mod tests {
         assert_eq!(lev("-- hanya komentar\n"), LangValue::Unit);
     }
 }
-

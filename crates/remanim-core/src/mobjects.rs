@@ -99,6 +99,359 @@ pub fn double_arrow(start: Point3D, end: Point3D, tip_length: f32) -> VMobject {
 }
 
 // ---------------------------------------------------------------------------
+// ArcBetweenPoints / CurvedArrow / CurvedDoubleArrow — padanan
+// `manim.mobject.geometry.arc.ArcBetweenPoints` & `CurvedArrow`
+// ---------------------------------------------------------------------------
+
+/// Data geometri busur lingkaran yang menghubungkan dua titik.
+struct ArcSpan {
+    center: Point3D,
+    radius: f32,
+    start_angle: f32,
+    sweep: f32,
+}
+
+/// Busur lingkaran yang melewati `start` dan `end` dengan sweep `angle`
+/// (radian; positif = CCW). Radius dari tali busur:
+/// `r = |chord| / (2 sin(|angle|/2))`; untuk busur mayor (|angle| > PI)
+/// pusat jatuh di sisi tali busur yang berlawanan.
+/// `angle` ~ 0 -> garis lurus; start ~ end -> `None`.
+fn arc_span(start: Point3D, end: Point3D, angle: f32) -> Option<ArcSpan> {
+    let chord = end - start;
+    let c = chord.length();
+    if c < 1e-6 {
+        return None;
+    }
+    let theta = angle;
+    if theta.abs() < 1e-5 {
+        return None;
+    }
+    let r = c / (2.0 * (theta.abs() / 2.0).sin());
+    let mid = (start + end) / 2.0;
+    // tegak lurus 90° CCW dari arah chord (ternormalisasi)
+    let perp = Point3D::new(-chord.y, chord.x, 0.0) / c;
+    let center = mid + perp * (r * (theta.abs() / 2.0).cos() * theta.signum());
+    let start_angle = (start.y - center.y).atan2(start.x - center.x);
+    Some(ArcSpan {
+        center,
+        radius: r,
+        start_angle,
+        sweep: theta,
+    })
+}
+
+/// Padanan `ArcBetweenPoints(start, end, angle)`: busur lingkaran yang
+/// menghubungkan `start` -> `end` dengan sweep `angle` radian (positif =
+/// CCW, negatif = CW). Anchor awal = `start`, anchor akhir = `end`.
+/// `angle` ~ 0 -> garis lurus; `start` ~ `end` -> VMobject kosong.
+pub fn arc_between_points(start: Point3D, end: Point3D, angle: f32) -> VMobject {
+    match arc_span(start, end, angle) {
+        Some(s) => arc(s.center, s.radius, s.start_angle, s.sweep),
+        None => {
+            if (end - start).length() < 1e-6 {
+                VMobject::new()
+            } else {
+                line(start, end)
+            }
+        }
+    }
+}
+
+/// Tangent busur pada sudut `a` dengan arah sweep `sign` (+1 CCW,
+/// -1 CW): turunan `(cos a, sin a)` terhadap sudut = rotasi 90° CCW.
+fn arc_tangent(a: f32, sign: f32) -> Point3D {
+    Point3D::new(-a.sin(), a.cos(), 0.0) * sign
+}
+
+/// Padanan `CurvedArrow(start_point, end_point, angle, tip_length)`:
+/// busur dari `start` ke `end` (sweep `angle`) dengan tip panah di
+/// ujung. Bagian akhir busur sepanjang `tip_length` (diukur sepanjang
+/// busur) dipotong dan diganti tip segitiga; apex tip tepat di `end`,
+/// arah tip = tangent busur di `end`. `angle` ~ 0 -> degradasi ke
+/// [`arrow`] lurus. Struktur hasil: VGroup `[busur, tip]`.
+pub fn curved_arrow(start: Point3D, end: Point3D, angle: f32, tip_length: f32) -> VMobject {
+    let Some(s) = arc_span(start, end, angle) else {
+        if (end - start).length() < 1e-6 {
+            return VMobject::new();
+        }
+        return arrow(start, end, tip_length);
+    };
+    let sign = s.sweep.signum();
+    let a1 = s.start_angle + s.sweep;
+    // potongan busur yang dibuang = tip_length sepanjang busur
+    let delta = (tip_length / s.radius).min(s.sweep.abs());
+    let mut parts: Vec<VMobject> = Vec::new();
+    if s.sweep.abs() - delta > 1e-6 {
+        parts.push(arc(
+            s.center,
+            s.radius,
+            s.start_angle,
+            s.sweep - sign * delta,
+        ));
+    }
+    parts.push(arrow_tip(end, arc_tangent(a1, sign), tip_length));
+    VMobject::vgroup(parts)
+}
+
+/// Padanan `CurvedDoubleArrow(start_point, end_point, angle, tip_length)`:
+/// busur `start` -> `end` dengan tip di KEDUA ujung (kedua ujung busur
+/// dipotong sepanjang `tip_length`). Apex tip_start tepat di `start`
+/// (menghadap keluar path), apex tip_end tepat di `end`.
+/// Struktur hasil: VGroup `[tip_start, busur, tip_end]`.
+pub fn curved_double_arrow(start: Point3D, end: Point3D, angle: f32, tip_length: f32) -> VMobject {
+    let Some(s) = arc_span(start, end, angle) else {
+        if (end - start).length() < 1e-6 {
+            return VMobject::new();
+        }
+        return double_arrow(start, end, tip_length);
+    };
+    let sign = s.sweep.signum();
+    let a1 = s.start_angle + s.sweep;
+    let delta = (tip_length / s.radius).min(s.sweep.abs() / 2.0);
+    let arc_v = if s.sweep.abs() - 2.0 * delta > 1e-6 {
+        Some(arc(
+            s.center,
+            s.radius,
+            s.start_angle + sign * delta,
+            s.sweep - sign * 2.0 * delta,
+        ))
+    } else {
+        None
+    };
+    let tip_s = arrow_tip(start, -arc_tangent(s.start_angle, sign), tip_length);
+    let tip_e = arrow_tip(end, arc_tangent(a1, sign), tip_length);
+    // susun ala double_arrow: [tip_start, badan, tip_end]
+    let mut parts: Vec<VMobject> = Vec::new();
+    parts.push(tip_s);
+    if let Some(a) = arc_v {
+        parts.push(a);
+    }
+    parts.push(tip_e);
+    VMobject::vgroup(parts)
+}
+
+// ---------------------------------------------------------------------------
+// Dot — padanan `manim.mobject.geometry.arc.Dot`
+// ---------------------------------------------------------------------------
+
+/// Radius dot default Manim (`DEFAULT_DOT_RADIUS`).
+pub const DEFAULT_DOT_RADIUS: f32 = 0.08;
+
+/// Padanan `Dot(point, radius)`: lingkaran kecil terisi penuh
+/// (fill_opacity 1.0, stroke 0 — default Manim), berpusat di `center`.
+pub fn dot(center: Point3D, radius: f32) -> VMobject {
+    let mut v = circle(center, radius);
+    v.fill_color = Rgba::WHITE;
+    v.fill_opacity = 1.0;
+    v.stroke_width = 0.0;
+    v
+}
+
+/// Padanan `Dot(point, radius, stroke_width=w)`: dot terisi dengan
+/// border stroke selebar `border_width` (warna stroke default putih,
+/// seperti Manim).
+pub fn dot_with_border(center: Point3D, radius: f32, border_width: f32) -> VMobject {
+    let mut v = dot(center, radius);
+    v.stroke_width = border_width;
+    v
+}
+
+// ---------------------------------------------------------------------------
+// DashedLine / DashedVMobject — padanan
+// `manim.mobject.geometry.line.DashedLine` & `DashedVMobject`
+// ---------------------------------------------------------------------------
+
+/// Panjang dash default Manim (`DEFAULT_DASH_LENGTH`).
+pub const DEFAULT_DASH_LENGTH: f32 = 0.05;
+
+/// Jumlah sampel per kurva untuk aproksimasi panjang busur (padanan
+/// `sample_points=10` Manim pada `get_nth_curve_length_pieces`).
+const DASH_SAMPLES_PER_CURVE: usize = 10;
+
+/// Tabel panjang busur kumulatif: `cum[j]` = panjang dari awal path ke
+/// sampel `j`, `samples[j]` = `(indeks kurva, parameter t)` sampel itu.
+fn arc_length_table(v: &VMobject) -> (Vec<f32>, Vec<(usize, f32)>) {
+    let curves = v.curves();
+    let n = curves.len() * DASH_SAMPLES_PER_CURVE + 1;
+    let mut cum = Vec::with_capacity(n);
+    let mut samples = Vec::with_capacity(n);
+    cum.push(0.0);
+    samples.push((0usize, 0.0f32));
+    let mut acc = 0.0f32;
+    for (i, c) in curves.iter().enumerate() {
+        let mut prev = c.p0;
+        for k in 1..=DASH_SAMPLES_PER_CURVE {
+            let t = k as f32 / DASH_SAMPLES_PER_CURVE as f32;
+            let p = c.point_at(t);
+            acc += (p - prev).length();
+            prev = p;
+            cum.push(acc);
+            samples.push((i, t));
+        }
+    }
+    (cum, samples)
+}
+
+/// Petakan panjang busur absolut `target` -> `(indeks kurva, t)` via
+/// interpolasi linier antar sampel tabel (padanan `np.interp` Manim).
+fn locate_on_path(cum: &[f32], samples: &[(usize, f32)], target: f32) -> (usize, f32) {
+    let last = cum.len() - 1;
+    let target = target.clamp(0.0, cum[last]);
+    let k = cum.partition_point(|&c| c < target);
+    if k == 0 {
+        return samples[0];
+    }
+    if k > last {
+        return samples[last];
+    }
+    let seg = cum[k] - cum[k - 1];
+    let frac = if seg > 1e-12 {
+        (target - cum[k - 1]) / seg
+    } else {
+        0.0
+    };
+    let (ci, ti) = samples[k - 1];
+    let (cj, tj) = samples[k];
+    if ci == cj {
+        (ci, ti + (tj - ti) * frac)
+    } else {
+        // sampel melintasi batas kurva: snap ke tepi terdekat
+        if frac < 1.0 {
+            (ci, ti)
+        } else {
+            (cj, tj)
+        }
+    }
+}
+
+/// Potongan path antara dua posisi `(indeks kurva, t)` — padanan
+/// `get_subcurve(a, b)`: partial kurva pertama + kurva utuh di tengah +
+/// partial kurva terakhir. Potongan lebih pendek dari `min_len` (rambut
+/// akibat pembulatan float di batas kurva) dibuang.
+fn subcurves_between(
+    curves: &[CubicBezier],
+    a: (usize, f32),
+    b: (usize, f32),
+    min_len: f32,
+) -> Vec<CubicBezier> {
+    let (ai, at) = a;
+    let (bi, bt) = b;
+    if ai == bi {
+        return vec![curves[ai].partial(at, bt)];
+    }
+    let mut out = Vec::new();
+    let first = curves[ai].partial(at, 1.0);
+    if (first.p3 - first.p0).length() > min_len {
+        out.push(first);
+    }
+    for c in &curves[(ai + 1)..bi] {
+        out.push(*c);
+    }
+    let last = curves[bi].partial(0.0, bt);
+    if (last.p3 - last.p0).length() > min_len {
+        out.push(last);
+    }
+    out
+}
+
+/// Padanan `DashedVMobject(vmobject, num_dashes, dashed_ratio, dash_offset)`:
+/// path `v` (kurva own, bukan family) dipotong menjadi segmen dash —
+/// submobject per potongan. Posisi dash dihitung dari panjang busur
+/// (dash panjangnya seragam); path terbuka diawali & diakhiri dash,
+/// path tertutup membagi rata dash & gap. `dashed_ratio` = proporsi
+/// dash terhadap gap (0..1); `dash_offset` menggeser pola (1.0 = satu
+/// periode). Tiap dash mewarisi style stroke & fill `v`.
+pub fn dashed_vmobject(v: &VMobject, num_dashes: usize, dashed_ratio: f32, dash_offset: f32) -> VMobject {
+    let curves = v.curves();
+    let mut out = VMobject::new();
+    if curves.is_empty() || num_dashes == 0 {
+        return out;
+    }
+    let r = dashed_ratio.clamp(0.0, 1.0);
+    let n = num_dashes;
+    // panjang dash & gap dalam satuan panjang path ternormalisasi
+    let dash_len = r / n as f32;
+    let void_len = if v.is_closed() {
+        (1.0 - r) / n as f32
+    } else if n == 1 {
+        1.0 - r
+    } else {
+        (1.0 - r) / (n - 1) as f32
+    };
+    let period = dash_len + void_len;
+    let pattern_len = if v.is_closed() { 1.0 } else { 1.0 + void_len };
+    let phase = (dash_offset.rem_euclid(1.0)) * period;
+
+    let mut dash_starts: Vec<f32> = (0..n)
+        .map(|i| (i as f32 * period + phase) % pattern_len)
+        .collect();
+    let mut dash_ends: Vec<f32> = (0..n)
+        .map(|i| (i as f32 * period + dash_len + phase) % pattern_len)
+        .collect();
+
+    if !v.is_closed() && !dash_starts.is_empty() {
+        // perbaiki dash terakhir yang overflow keluar ujung path
+        let m = dash_starts.len() - 1;
+        if dash_ends[m] > 1.0 && dash_starts[m] > 1.0 {
+            dash_ends.pop();
+            dash_starts.pop();
+        } else if dash_ends[m] < dash_len {
+            if dash_starts[m] < 1.0 {
+                dash_starts.push(0.0);
+                let last_end = dash_ends[m];
+                dash_ends.push(last_end);
+                dash_ends[m] = 1.0;
+            } else {
+                dash_starts[m] = 0.0;
+            }
+        } else if dash_starts[m] > 1.0 - dash_len {
+            dash_ends[m] = 1.0;
+        }
+    }
+
+    let (cum, samples) = arc_length_table(v);
+    let total = cum[cum.len() - 1];
+
+    for k in 0..dash_starts.len() {
+        let (s, e) = (dash_starts[k], dash_ends[k]);
+        if s >= e {
+            continue; // dash yang wrap melintasi pola -> dilewati
+        }
+        let pa = locate_on_path(&cum, &samples, s * total);
+        let pb = locate_on_path(&cum, &samples, e * total);
+        // potongan lebih pendek dari 0.1% panjang dash = rambut float
+        let min_len = (e - s) * total * 1e-3;
+        for c in subcurves_between(&curves, pa, pb, min_len) {
+            let mut piece = VMobject::new();
+            piece.set_from_curves(vec![c]);
+            piece.stroke_color = v.stroke_color;
+            piece.stroke_width = v.stroke_width;
+            piece.stroke_opacity = v.stroke_opacity;
+            piece.fill_color = v.fill_color;
+            piece.fill_opacity = v.fill_opacity;
+            out.submobjects.push(piece);
+        }
+    }
+    out
+}
+
+/// Padanan `DashedLine(start, end, dash_length, dashed_ratio)`: garis
+/// lurus `start` -> `end` dipotong jadi segmen dash. `dash_length` =
+/// panjang tiap dash (bagian tergambar); `dashed_ratio` = proporsi dash
+/// terhadap gap (0..1). Jumlah dash = `max(2, ceil(len/dash_length * ratio))`
+/// (padanan `_calculate_num_dashes` Manim) — hasil selalu >= 2 segmen.
+/// Struktur hasil: VGroup `[dash, dash, ...]` masing-masing satu kurva.
+pub fn dashed_line(start: Point3D, end: Point3D, dash_length: f32, dashed_ratio: f32) -> VMobject {
+    let base = line(start, end);
+    let len = (end - start).length();
+    let r = dashed_ratio.clamp(0.0, 1.0);
+    let n = ((len / dash_length.max(1e-6)) * r)
+        .ceil()
+        .max(2.0) as usize;
+    dashed_vmobject(&base, n, r, 0.0)
+}
+
+// ---------------------------------------------------------------------------
 // Brace — padanan `manim.mobject.svg.brace.Brace`
 // ---------------------------------------------------------------------------
 
@@ -617,6 +970,336 @@ mod tests {
         let shaft = &a.submobjects[1];
         assert!(approx(shaft.points()[0].x, -3.0 + 0.3));
         assert!(approx(shaft.points()[3].x, 3.0 - 0.3));
+    }
+
+    // --- ArcBetweenPoints / CurvedArrow / CurvedDoubleArrow -----------------
+
+    #[test]
+    fn arc_between_points_quarter_circle() {
+        // chord (2,0)->(0,2), sweep 90°: pusat di origin, radius 2
+        let a = arc_between_points(
+            Point3D::new(2.0, 0.0, 0.0),
+            Point3D::new(0.0, 2.0, 0.0),
+            FRAC_PI_2,
+        );
+        assert_eq!(a.num_curves(), 1, "sweep <= 90° jadi satu segmen");
+        // melewati kedua ujung
+        assert!(approx(a.points()[0].x, 2.0) && approx(a.points()[0].y, 0.0));
+        let last = *a.points().last().unwrap();
+        assert!(approx(last.x, 0.0) && approx(last.y, 2.0));
+        // titik tengah busur tepat di (sqrt(2), sqrt(2))
+        let mid = a.curves()[0].point_at(0.5);
+        assert!(approx(mid.x, 2.0f32.sqrt()) && approx(mid.y, 2.0f32.sqrt()));
+    }
+
+    #[test]
+    fn arc_between_points_negative_sweep_bows_outward() {
+        // sweep -90° dari (2,0) ke (0,-2): pusat (0,0), busur menonjol keluar
+        let a = arc_between_points(
+            Point3D::new(2.0, 0.0, 0.0),
+            Point3D::new(0.0, -2.0, 0.0),
+            -FRAC_PI_2,
+        );
+        assert!(approx(a.points()[0].x, 2.0));
+        let last = *a.points().last().unwrap();
+        assert!(approx(last.x, 0.0) && approx(last.y, -2.0));
+        // tengah busur di (sqrt(2), -sqrt(2)) — menjauhi pusat
+        let mid = a.curves()[0].point_at(0.5);
+        assert!(approx(mid.x, 2.0f32.sqrt()) && approx(mid.y, -2.0f32.sqrt()));
+    }
+
+    #[test]
+    fn arc_between_points_major_sweep_center_flips() {
+        // sweep 270° CCW dari (1,0) ke (0,-1): tetap pusat origin radius 1
+        let a = arc_between_points(
+            Point3D::new(1.0, 0.0, 0.0),
+            Point3D::new(0.0, -1.0, 0.0),
+            3.0 * FRAC_PI_2,
+        );
+        // semua anchor di radius 1
+        let pts = a.points();
+        for i in (0..pts.len()).step_by(4) {
+            assert!((pts[i].length() - 1.0).abs() < 1e-4, "dist={}", pts[i].length());
+        }
+        assert!((pts.last().unwrap().length() - 1.0).abs() < 1e-4);
+        // melewati (0, 1): busur CCW lewat atas
+        let passes_top = a
+            .points()
+            .iter()
+            .any(|p| approx(p.y, 1.0) && approx(p.x, 0.0));
+        assert!(passes_top, "busur mayor lewat (0,1)");
+    }
+
+    #[test]
+    fn arc_between_points_zero_angle_is_straight_line() {
+        let a = arc_between_points(
+            Point3D::new(0.0, 0.0, 0.0),
+            Point3D::new(4.0, 2.0, 0.0),
+            0.0,
+        );
+        assert_eq!(a.num_curves(), 1);
+        let mid = a.curves()[0].point_at(0.5);
+        assert!(approx(mid.x, 2.0) && approx(mid.y, 1.0), "tengah = tengah chord");
+        // titik sama -> kosong
+        assert_eq!(
+            arc_between_points(Point3D::ZERO, Point3D::ZERO, 1.0).num_curves(),
+            0
+        );
+    }
+
+    #[test]
+    fn curved_arrow_tip_replaces_arc_end() {
+        // chord (3,0)->(0,3), sweep 90°: pusat origin, r=3, panjang busur
+        // = 3*pi/2. tip 0.3 -> delta = 0.1 rad dibuang dari ujung.
+        let tip_len = 0.3;
+        let ca = curved_arrow(
+            Point3D::new(3.0, 0.0, 0.0),
+            Point3D::new(0.0, 3.0, 0.0),
+            FRAC_PI_2,
+            tip_len,
+        );
+        assert_eq!(ca.submobjects.len(), 2, "busur + tip");
+        let arc_v = &ca.submobjects[0];
+        let tip = &ca.submobjects[1];
+        // anchor awal busur tetap tepat di start
+        assert!(approx(arc_v.points()[0].x, 3.0) && approx(arc_v.points()[0].y, 0.0));
+        // apex tip tepat di end
+        assert!(approx(tip.points()[0].x, 0.0) && approx(tip.points()[0].y, 3.0));
+        assert!(tip.fill_opacity > 0.9, "tip terisi");
+        // arah tip = tangent busur di end (sweep CCW): di (0,3) tangent (-1, 0)
+        // -> pangkal tip (tengah sisi alas) = end - dir*tip = (0.3, 3.0)
+        // (dua anchor sudut alas segitiga = index 3 dan 7 dari polygon tip)
+        let base_mid = (tip.points()[3] + tip.points()[7]) / 2.0;
+        assert!(
+            approx(base_mid.x, 0.3) && approx(base_mid.y, 3.0),
+            "base={base_mid:?}"
+        );
+        // panjang sumbu tip = tip_length
+        assert!(approx((tip.points()[0] - base_mid).length(), tip_len));
+        // anchor akhir busur dekat pangkal tip (selisih O(delta^2 * r))
+        let arc_end = *arc_v.points().last().unwrap();
+        assert!(
+            (arc_end - base_mid).length() < 0.03,
+            "seam={}",
+            (arc_end - base_mid).length()
+        );
+        // busur terpotong: anchor akhir bukan lagi di end
+        assert!((arc_end.y - 3.0).abs() > 1e-3, "ujung busur sudah dipotong");
+    }
+
+    #[test]
+    fn curved_arrow_degenerate_angle_falls_back_to_straight() {
+        // angle ~ 0 -> arrow lurus biasa: apex di end, shaft menyusut
+        let ca = curved_arrow(
+            Point3D::ZERO,
+            Point3D::new(4.0, 0.0, 0.0),
+            0.0,
+            0.5,
+        );
+        assert_eq!(ca.submobjects.len(), 2, "shaft + tip");
+        assert!(approx(ca.submobjects[0].points()[3].x, 3.5));
+        assert!(approx(ca.submobjects[1].points()[0].x, 4.0));
+        // start == end -> kosong
+        assert_eq!(curved_arrow(Point3D::ZERO, Point3D::ZERO, 1.0, 0.3).num_curves(), 0);
+    }
+
+    #[test]
+    fn curved_double_arrow_trims_both_ends() {
+        let tip_len = 0.3;
+        let cd = curved_double_arrow(
+            Point3D::new(3.0, 0.0, 0.0),
+            Point3D::new(0.0, 3.0, 0.0),
+            FRAC_PI_2,
+            tip_len,
+        );
+        assert_eq!(cd.submobjects.len(), 3, "tip_start + busur + tip_end");
+        let tip_s = &cd.submobjects[0];
+        let arc_v = &cd.submobjects[1];
+        let tip_e = &cd.submobjects[2];
+        // apex tip_start tepat di start (menghadap keluar path)
+        assert!(approx(tip_s.points()[0].x, 3.0) && approx(tip_s.points()[0].y, 0.0));
+        // apex tip_end tepat di end
+        assert!(approx(tip_e.points()[0].x, 0.0) && approx(tip_e.points()[0].y, 3.0));
+        // kedua ujung busur terpotong (tidak lagi tepat di start/end)
+        let a0 = arc_v.points()[0];
+        let a_last = *arc_v.points().last().unwrap();
+        assert!((a0.x - 3.0).abs() > 1e-3, "ujung awal busur dipotong");
+        assert!((a_last.y - 3.0).abs() > 1e-3, "ujung akhir busur dipotong");
+        // semua anchor busur tetap di radius 3 dari pusat (0,0)
+        let pts = arc_v.points();
+        for i in (0..pts.len()).step_by(4) {
+            assert!((pts[i].length() - 3.0).abs() < 1e-4);
+        }
+    }
+
+    // --- Dot ------------------------------------------------------------------
+
+    #[test]
+    fn dot_defaults_filled_no_stroke() {
+        let d = dot(Point3D::ZERO, DEFAULT_DOT_RADIUS);
+        assert_eq!(d.num_curves(), 8, "lingkaran 8 segmen");
+        assert!(d.is_closed());
+        assert!(approx(d.fill_opacity, 1.0), "fill penuh");
+        assert!(approx(d.stroke_width, 0.0), "tanpa stroke (default Manim)");
+        // bbox = diameter
+        let (min, max) = d.bounding_box().unwrap();
+        assert!(approx(max.x - min.x, 2.0 * DEFAULT_DOT_RADIUS));
+        // berpusat di titik yang diminta
+        assert!(approx((min.x + max.x) / 2.0, 0.0));
+        let d2 = dot(Point3D::new(2.0, -1.0, 0.0), 0.2);
+        let (min2, max2) = d2.bounding_box().unwrap();
+        assert!(approx((min2.x + max2.x) / 2.0, 2.0));
+        assert!(approx((min2.y + max2.y) / 2.0, -1.0));
+    }
+
+    #[test]
+    fn dot_with_border_keeps_fill_adds_stroke() {
+        let d = dot_with_border(Point3D::ZERO, 0.1, 3.0);
+        assert!(approx(d.fill_opacity, 1.0));
+        assert!(approx(d.stroke_width, 3.0));
+        assert!(d.is_closed());
+    }
+
+    // --- DashedLine / DashedVMobject ------------------------------------------
+
+    #[test]
+    fn dashed_line_segment_count_and_geometry() {
+        // len = 6, ratio 0.5, dash_length 0.5 ->
+        // n = max(2, ceil(6/0.5 * 0.5)) = 6; dash_len = 0.5, gap = 0.6
+        let dl = dashed_line(
+            Point3D::new(-3.0, 0.0, 0.0),
+            Point3D::new(3.0, 0.0, 0.0),
+            0.5,
+            0.5,
+        );
+        assert_eq!(dl.submobjects.len(), 6, "6 dash");
+        for sub in &dl.submobjects {
+            assert_eq!(sub.num_curves(), 1, "dash = satu kurva");
+            // semua dash di y = 0
+            for p in sub.points() {
+                assert!(approx(p.y, 0.0));
+            }
+        }
+        // dash pertama mulai tepat di start, selesai 0.5 kemudian
+        let first = &dl.submobjects[0];
+        assert!(approx(first.points()[0].x, -3.0));
+        assert!(approx(first.points()[3].x, -2.5));
+        // dash terakhir berakhir tepat di end (path terbuka diakhiri dash)
+        let last = &dl.submobjects[5];
+        assert!(approx(last.points()[3].x, 3.0));
+        // bbox sama dengan garis penuh
+        let (min, max) = dl.bounding_box().unwrap();
+        assert!(approx(max.x - min.x, 6.0) && approx(max.y - min.y, 0.0));
+    }
+
+    #[test]
+    fn dashed_line_min_two_dashes_for_long_dash_request() {
+        // dash_length 10 > panjang 1: n di-clamp ke 2, dash di awal & akhir
+        let dl = dashed_line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0), 10.0, 0.5);
+        assert_eq!(dl.submobjects.len(), 2);
+        let (min, max) = dl.bounding_box().unwrap();
+        assert!(approx(max.x - min.x, 1.0));
+        // dash pertama mulai di start, dash kedua berakhir di end
+        assert!(approx(dl.submobjects[0].points()[0].x, 0.0));
+        assert!(approx(dl.submobjects[1].points()[3].x, 1.0));
+    }
+
+    #[test]
+    fn dashed_line_diagonal_and_ratio() {
+        // garis diagonal (3,4) -> len 5, ratio 0.25, dash_length 1:
+        // n = max(2, ceil(5/1 * 0.25)) = 2; tiap dash = r*len/n = 0.625
+        // -> total tergambar 1.25
+        let dl = dashed_line(
+            Point3D::ZERO,
+            Point3D::new(3.0, 4.0, 0.0),
+            1.0,
+            0.25,
+        );
+        assert_eq!(dl.submobjects.len(), 2);
+        let drawn: f32 = dl
+            .submobjects
+            .iter()
+            .map(|s| {
+                let c = &s.curves()[0];
+                (c.p3 - c.p0).length()
+            })
+            .sum();
+        assert!((drawn - 1.25).abs() < 1e-3, "drawn={}", drawn);
+        // dash pertama mulai tepat di start (path terbuka diawali dash)
+        assert!(approx(dl.submobjects[0].points()[0].length(), 0.0));
+    }
+
+    #[test]
+    fn dashed_vmobject_on_closed_circle() {
+        let circ = crate::shapes::circle(Point3D::ZERO, 1.0);
+        let dashed = dashed_vmobject(&circ, 8, 0.5, 0.0);
+        assert_eq!(dashed.submobjects.len(), 8, "closed: n dash");
+        // semua anchor dash tepat di radius 1
+        for sub in &dashed.submobjects {
+            for i in (0..sub.points().len()).step_by(4) {
+                assert!((sub.points()[i].length() - 1.0).abs() < 1e-4);
+            }
+        }
+        // dash pertama mulai tepat di titik awal lingkaran
+        assert!(approx(dashed.submobjects[0].points()[0].x, 1.0));
+    }
+
+    #[test]
+    fn dashed_pieces_inherit_source_style() {
+        let mut l = crate::shapes::line(Point3D::ZERO, Point3D::new(4.0, 0.0, 0.0));
+        l.stroke_color = crate::colors::BLUE_C;
+        l.stroke_width = 7.5;
+        let dl = dashed_vmobject(&l, 4, 0.5, 0.0);
+        assert!(dl.submobjects.len() >= 2);
+        for sub in &dl.submobjects {
+            assert!(approx(sub.stroke_width, 7.5));
+            assert!(approx(sub.stroke_color.r, crate::colors::BLUE_C.r));
+            assert!(approx(sub.stroke_color.b, crate::colors::BLUE_C.b));
+        }
+    }
+
+    #[test]
+    fn dash_offset_shifts_pattern() {
+        let l = crate::shapes::line(
+            Point3D::new(-2.0, 0.0, 0.0),
+            Point3D::new(2.0, 0.0, 0.0),
+        );
+        let base = dashed_vmobject(&l, 4, 0.5, 0.0);
+        let shifted = dashed_vmobject(&l, 4, 0.5, 0.5);
+        // tanpa offset: dash pertama mulai tepat di awal path
+        assert!(approx(base.submobjects[0].points()[0].x, -2.0));
+        // offset setengah periode: dash pertama mulai bergeser
+        let x0 = shifted.submobjects[0].points()[0].x;
+        assert!(x0 > -2.0 + 1e-3, "x0={x0}");
+        // offset penuh (1.0) menggeser pola satu periode: himpunan posisi
+        // dash sama (pola periodik), hanya urutan submobject yang berputar
+        let full = dashed_vmobject(&l, 4, 0.5, 1.0);
+        let mut bxs: Vec<f32> = base
+            .submobjects
+            .iter()
+            .map(|s| s.points()[0].x)
+            .collect();
+        bxs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let mut fxs: Vec<f32> = full
+            .submobjects
+            .iter()
+            .map(|s| s.points()[0].x)
+            .collect();
+        fxs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(bxs.len(), fxs.len());
+        for (a, b) in bxs.iter().zip(fxs.iter()) {
+            assert!(approx(*a, *b), "bx={a} fx={b}");
+        }
+    }
+
+    #[test]
+    fn dashed_degenerate_inputs() {
+        // rasio 0 -> tidak ada dash tergambar
+        let l = crate::shapes::line(Point3D::ZERO, Point3D::new(2.0, 0.0, 0.0));
+        assert_eq!(dashed_vmobject(&l, 4, 0.0, 0.0).num_curves(), 0);
+        // num_dashes 0 atau path kosong -> VMobject kosong
+        assert_eq!(dashed_vmobject(&l, 0, 0.5, 0.0).num_curves(), 0);
+        assert_eq!(dashed_vmobject(&VMobject::new(), 4, 0.5, 0.0).num_curves(), 0);
     }
 
     // --- Brace ------------------------------------------------------------

@@ -5,7 +5,8 @@
 //! - [`mobject`]: Mobject & VMobject
 //! - [`bezier`]: utilitas kurva bezier
 //! - [`shapes`]: shapes dasar (Line, Circle, Square, ...)
-//! - [`mobjects`]: mobjects pola Manim (Arrow, Brace, Star, Angle, ...)
+//! - [`mobjects`]: mobjects pola Manim (Arrow, CurvedArrow, DashedLine,
+//!   Dot, Brace, Star, Angle, ...)
 //! - [`colors`]: palet warna Manim + util warna
 //! - [`axes`]: NumberLine & Axes (label digit geometris bawaan)
 //! - [`graphs`]: ParametricFunction & util numerik (Simpson, dll)
@@ -28,14 +29,18 @@ pub mod value_tracker;
 
 pub use align::align_data;
 pub use axes::{Axes, NumberLine};
-pub use colors::{hex_to_rgb, interpolate_color, rgb_to_hex};
+pub use colors::{color_by_name, color_gradient, hex_to_rgb, interpolate_color, rgb_to_hex};
 pub use glam::Vec3;
 pub use graphs::{
     central_difference, parametric_function, plot_function, root_find_bisection,
     simpson_integral,
 };
 pub use mobject::{Mobject, Rgba, VMobject};
-pub use mobjects::{arrow, brace, double_arrow, ellipse, star};
+pub use mobjects::{
+    arc_between_points, arrow, brace, curved_arrow, curved_double_arrow, dashed_line,
+    dashed_vmobject, dot, dot_with_border, double_arrow, ellipse, star, DEFAULT_DASH_LENGTH,
+    DEFAULT_DOT_RADIUS,
+};
 pub use point::Point3D;
 pub use shapes::{circle, line, rectangle, square};
 pub use three::{sort_by_depth, Camera3D};

@@ -478,6 +478,33 @@ pub fn kvm_op_count(source: String) -> Result<u32> {
     Ok(prog.ops.len() as u32)
 }
 
+// ---------------------------------------------------------------------------
+// v1.0.4 — konverter LaTeX <-> MathML + validasi KaTeX (remanim-math)
+// ---------------------------------------------------------------------------
+
+/// Konversi kode LaTeX subset -> markup MathML Presentation
+/// (`<math><mrow>...</mrow></math>`). Error parse -> Error.
+#[napi]
+pub fn latex_to_mathml(tex: String) -> Result<String> {
+    remanim_math::mathml::latex_to_mathml(&tex).map_err(|e| napi_err(format!("LaTeX: {e}")))
+}
+
+/// Konversi markup MathML Presentation -> kode LaTeX subset.
+/// Error parse -> Error.
+#[napi]
+pub fn mathml_to_latex(mathml: String) -> Result<String> {
+    remanim_math::mathml::mathml_to_latex(&mathml).map_err(|e| napi_err(format!("MathML: {e}")))
+}
+
+/// Validasi sumber gaya-KaTeX (sintaks = subset LaTeX): `Ok` bila valid;
+/// error gaya KaTeX (kind/command/posisi + saran Levenshtein) -> Error.
+#[napi]
+pub fn validate_katex(src: String) -> Result<()> {
+    remanim_math::katex::validate_katex(&src)
+        .map(|_| ())
+        .map_err(|e| napi_err(format!("KaTeX: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,5 +579,29 @@ mod tests {
         // sumber invalid -> napi Error
         assert!(kvm_disassemble("(+".into()).is_err());
         assert!(kvm_op_count("1 2".into()).is_ok());
+    }
+
+    #[test]
+    fn latex_mathml_converters() {
+        let ml = latex_to_mathml("\\frac{1}{2}".into()).unwrap();
+        assert!(ml.starts_with("<math>"), "{ml}");
+        assert!(ml.contains("<mfrac>"), "{ml}");
+        let back = mathml_to_latex(ml).unwrap();
+        assert!(back.contains("\\frac"), "{back}");
+        // error -> napi Error
+        assert!(latex_to_mathml("\\bogus".into()).is_err());
+        assert!(mathml_to_latex("<math><mfrac><mn>1</mn></mfrac></math>".into()).is_err());
+    }
+
+    #[test]
+    fn katex_validation() {
+        assert!(validate_katex("x^2 + 1".into()).is_ok());
+        // perintah tak dikenal -> error gaya KaTeX
+        let err = validate_katex("\\bogus".into()).unwrap_err();
+        assert!(format!("{err}").contains("KaTeX"));
+        // salah ketik yang mirip perintah dikenal -> ikut saran Levenshtein
+        let err = validate_katex("\\alphar".into()).unwrap_err();
+        let msg = format!("{err}");
+        assert!(msg.contains("maksudmu"), "harus ada saran Levenshtein: {msg}");
     }
 }

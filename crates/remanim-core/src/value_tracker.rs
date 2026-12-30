@@ -24,9 +24,27 @@ impl ValueTracker {
         self.value
     }
 
+    /// Alias panjang [`ValueTracker::get`] — nama persis Manim
+    /// (`get_value()`).
+    pub fn get_value(&self) -> f32 {
+        self.value
+    }
+
     /// Set nilai langsung (padanan `set_value()`).
     pub fn set(&mut self, value: f32) -> &mut Self {
         self.value = value;
+        self
+    }
+
+    /// Alias [`ValueTracker::set`] — nama persis Manim (`set_value()`).
+    pub fn set_value(&mut self, value: f32) -> &mut Self {
+        self.set(value)
+    }
+
+    /// Tambah nilai sebesar `delta` (padanan `increment_value()`).
+    /// Chainable.
+    pub fn increment(&mut self, delta: f32) -> &mut Self {
+        self.value += delta;
         self
     }
 
@@ -37,6 +55,22 @@ impl ValueTracker {
     pub fn animate_to(&mut self, target: f32, alpha: f32) -> &mut Self {
         self.value += (target - self.value) * alpha;
         self
+    }
+
+    /// Interpolasi menuju nilai tracker `other` sebesar `alpha` —
+    /// padanan `interpolate(mobject1, mobject2, alpha)` Manim pada
+    /// ValueTracker: satu-satunya state (nilai) di-blend linier.
+    /// `alpha` tidak di-clamp. Chainable.
+    pub fn interpolate(&mut self, other: &ValueTracker, alpha: f32) -> &mut Self {
+        self.value += (other.value - self.value) * alpha;
+        self
+    }
+
+    /// Tracker baru berisi hasil lerp nilai `a` -> `b` sebesar `alpha`
+    /// (padanan `interpolate(a, b, alpha)` Manim). `alpha` tidak
+    /// di-clamp; tracker `a` dan `b` tidak berubah.
+    pub fn lerp_between(a: &ValueTracker, b: &ValueTracker, alpha: f32) -> ValueTracker {
+        ValueTracker::new(a.value + (b.value - a.value) * alpha)
     }
 }
 
@@ -117,5 +151,53 @@ mod tests {
         let mut t = ValueTracker::new(10.0);
         t.animate_to(-10.0, 0.25);
         assert!(approx(t.get(), 5.0));
+    }
+
+    #[test]
+    fn get_value_and_set_value_aliases() {
+        let mut t = ValueTracker::new(1.5);
+        assert!(approx(t.get_value(), 1.5));
+        t.set_value(-3.0);
+        assert!(approx(t.get_value(), -3.0) && approx(t.get(), -3.0));
+    }
+
+    #[test]
+    fn increment_adds_delta() {
+        let mut t = ValueTracker::new(5.0);
+        t.increment(2.5).increment(-1.0);
+        assert!(approx(t.get(), 6.5));
+    }
+
+    #[test]
+    fn interpolate_blends_toward_other_tracker() {
+        let mut a = ValueTracker::new(0.0);
+        let b = ValueTracker::new(100.0);
+        a.interpolate(&b, 0.5);
+        assert!(approx(a.get(), 50.0));
+        // alpha 1: tepat nilai other
+        a.interpolate(&b, 1.0);
+        assert!(approx(a.get(), 100.0));
+        // alpha 0: tidak berubah
+        a.interpolate(&ValueTracker::new(-50.0), 0.0);
+        assert!(approx(a.get(), 100.0));
+        // setara animate_to(other.get(), alpha)
+        let mut c = ValueTracker::new(10.0);
+        let d = ValueTracker::new(20.0);
+        c.interpolate(&d, 0.25);
+        assert!(approx(c.get(), 12.5));
+    }
+
+    #[test]
+    fn lerp_between_leaves_sources_untouched() {
+        let a = ValueTracker::new(2.0);
+        let b = ValueTracker::new(6.0);
+        let m = ValueTracker::lerp_between(&a, &b, 0.5);
+        assert!(approx(m.get(), 4.0));
+        assert!(approx(a.get(), 2.0) && approx(b.get(), 6.0));
+        // ekstrapolasi di luar [0, 1] (padanan Manim, tanpa clamp)
+        let over = ValueTracker::lerp_between(&a, &b, 2.0);
+        assert!(approx(over.get(), 10.0));
+        let under = ValueTracker::lerp_between(&a, &b, -1.0);
+        assert!(approx(under.get(), -2.0));
     }
 }

@@ -15,6 +15,8 @@ import {
   spherePoint, torusPoint, alignCurveCount,
   latexGlyphCount, latexMatrixInfo, mathmlMatrixInfo,
   LANGUAGES, escapeLatex, langValueToLatex,
+  squish, runningStart, dashedSegments, latexToMathml, mathmlToLatex, LATEX_SYMBOLS,
+  MANIM_COLORS, hexToRgb, rgbToHex, interpolateColor, colorGradient, colorByName,
 } from "../mod.ts";
 
 // ---- helper asersi minimal (paritas jsr:@std/assert yang dipakai di sini) ----
@@ -46,7 +48,7 @@ function assertAlmostEquals(actual: number, expected: number, tolerance = 1e-7):
     throw new Error(`assertAlmostEquals gagal: actual=${actual} expected=${expected} tol=${tolerance}`);
   }
 }
-function assertThrows(fn: () => unknown, ErrorClass?: new (...a: unknown[]) => Error): void {
+function assertThrows(fn: () => unknown, ErrorClass?: new (...args: any[]) => Error): void {
   let threw = false;
   let caught: unknown;
   try {
@@ -69,7 +71,7 @@ if (!g.Deno) {
 }
 
 Deno.test("package version and geometry", () => {
-  assertEquals(VERSION, "1.0.3");
+  assertEquals(VERSION, "1.0.4");
   assertEquals(version(), VERSION);
   assertEquals(lineLength(0,0,0,3,4,0), 5);
   assertEquals(midpoint([0,0,0],[2,4,6]), [1,2,3]);
@@ -218,6 +220,140 @@ Deno.test("math-language bridge formatting (v1.0.3)", () => {
   );
   assertEquals(langValueToLatex({ kind: "unit" }), "\\mathrm{unit}");
   assertEquals(langValueToLatex({ kind: "func", value: "map" }), "\\texttt{map}");
+});
+
+Deno.test("extended rate functions and dashed geometry (v1.0.4)", () => {
+  // squish — mirror rate_functions::squish
+  const sq = squish(smooth, 0.3, 0.7);
+  assertEquals(sq(0), 0);
+  assertEquals(sq(0.3), 0);
+  assertAlmostEquals(sq(0.5), 0.5);
+  assertEquals(sq(0.7), 1);
+  assertEquals(sq(1), 1);
+  // runningStart — mirror running_start
+  assertAlmostEquals(runningStart(0), 0, 1e-9);
+  assertAlmostEquals(runningStart(1), 1, 1e-9);
+  assertEquals(runningStart(0.5) > 0, true);
+  // dashedSegments — pasangan dash sepanjang garis
+  const segs = dashedSegments([0, 0, 0], [10, 0, 0], 2, 1);
+  assertEquals(segs.length, 4); // 10/(2+1) = 3.33 -> dash 0-2,3-5,6-8,9-10
+  assertEquals(segs[0], [[0, 0, 0], [2, 0, 0]]);
+  assertEquals(segs[3], [[9, 0, 0], [10, 0, 0]]);
+  const diag = dashedSegments([0, 0, 0], [3, 4, 0], 5, 0);
+  assertEquals(diag.length, 1); // panjang 5, dash 5 -> satu segmen penuh
+  assertEquals(diag[0], [[0, 0, 0], [3, 4, 0]]);
+  assertEquals(dashedSegments([1, 1, 1], [1, 1, 1]), []);
+  assertThrows(() => dashedSegments([0, 0, 0], [1, 0, 0], 0, 0.1), RangeError);
+  assertThrows(() => dashedSegments([0, 0, 0], [1, 0, 0], 0.1, -1), RangeError);
+});
+Deno.test("latex -> mathml converter (v1.0.4)", () => {
+  assertEquals(latexToMathml("x"), "<math><mrow><mi>x</mi></mrow></math>");
+  assertEquals(latexToMathml("1+2"), "<math><mrow><mn>1</mn><mo>+</mo><mn>2</mn></mrow></math>");
+  assertEquals(
+    latexToMathml("\\frac{1}{2}"),
+    "<math><mrow><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac></mrow></math>",
+  );
+  assertEquals(
+    latexToMathml("\\pi"),
+    "<math><mrow><mi>π</mi></mrow></math>",
+  );
+  assertEquals(
+    latexToMathml("x^2"),
+    "<math><mrow><msup><mrow><mi>x</mi></mrow><mrow><mn>2</mn></mrow></msup></mrow></math>",
+  );
+  assertEquals(
+    latexToMathml("\\sqrt[3]{x}"),
+    "<math><mrow><mroot><mrow><mi>x</mi></mrow><mrow>3</mrow></mroot></mrow></math>",
+  );
+  assertEquals(
+    latexToMathml("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"),
+    "<math><mrow><mrow><mo>(</mo><mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr>" +
+    "<mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable><mo>)</mo></mrow></mrow></math>",
+  );
+  assertThrows(() => latexToMathml("\\boguscmd"), SyntaxError);
+  assertThrows(() => latexToMathml("{1"), SyntaxError);
+});
+Deno.test("mathml -> latex converter (v1.0.4)", () => {
+  assertEquals(mathmlToLatex("<math><mi>a</mi><mo>+</mo><mn>1</mn></math>"), "a+1");
+  assertEquals(mathmlToLatex("<math><mfrac><mn>1</mn><mn>2</mn></mfrac></math>"), "\\frac{1}{2}");
+  assertEquals(mathmlToLatex("<math><msqrt><mi>x</mi></msqrt></math>"), "\\sqrt{x}");
+  assertEquals(mathmlToLatex("<math><msub><mi>a</mi><mn>1</mn></msub></math>"), "a_{1}");
+  assertEquals(
+    mathmlToLatex("<math><msubsup><mi>x</mi><mn>1</mn><mn>2</mn></msubsup></math>"),
+    "x_{1}^{2}",
+  );
+  assertEquals(mathmlToLatex("<math><mo>&lt;</mo><mn>3</mn></math>"), "<3");
+  assertEquals(mathmlToLatex("<math><mi>&#x3B1;</mi></math>"), "α");
+  // munder -> subscript di bawah base (paritas munder Rust)
+  assertEquals(
+    mathmlToLatex("<math><munder><mi>x</mi><mi>i</mi></munder></math>"),
+    "x_{i}",
+  );
+  // menclose box -> isi saja ( enclosure digambar di layout Rust)
+  assertEquals(
+    mathmlToLatex('<math><menclose notation="box"><mi>a</mi></menclose></math>'),
+    "a",
+  );
+  assertEquals(
+    mathmlToLatex("<math><mtable><mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr></mtable></math>"),
+    "\\begin{matrix}a\\\\b\\end{matrix}",
+  );
+  assertThrows(() => mathmlToLatex("<math><mfrac><mn>1</mn></mfrac></math>"), SyntaxError);
+  assertThrows(() => mathmlToLatex("<math><mi>x</mi></mrow></math>"), SyntaxError);
+});
+Deno.test("round-trip converter sanity (v1.0.4)", () => {
+  // LaTeX -> MathML -> LaTeX tetap semantik sama untuk subset umum
+  // (simbol LaTeX ter-normalisasi ke karakter Unicode — perilaku sama
+  // dengan node_to_latex Rust)
+  const cases: Array<[string, string]> = [
+    ["x", "x"],
+    ["1+2", "1+2"],
+    ["\\frac{a}{b}", "\\frac{a}{b}"],
+    ["\\sqrt{x}", "\\sqrt{x}"],
+    ["x^{2}", "x^{2}"],
+    ["\\pi", "π"],
+  ];
+  for (const [tex, expected] of cases) {
+    const back = mathmlToLatex(latexToMathml(tex));
+    assertEquals(back, expected);
+  }
+  // tabel simbol: greek + operator + relasi tersedia
+  assertEquals(LATEX_SYMBOLS["alpha"].ch, "α");
+  assertEquals(LATEX_SYMBOLS["pm"].cls, "operator");
+  assertEquals(LATEX_SYMBOLS["le"].cls, "relation");
+  assertEquals(Object.keys(LATEX_SYMBOLS).length >= 120, true);
+});
+
+Deno.test("Manim color palette and interpolation (v1.0.4)", () => {
+  // palet lengkap mirror colors.rs (ekstraksi otomatis)
+  assertEquals(Object.keys(MANIM_COLORS).length >= 85, true);
+  assertEquals(MANIM_COLORS["BLUE_C"], "#58C4DD");
+  assertEquals(MANIM_COLORS["BLUE"], "#58C4DD"); // alias BLUE == BLUE_C
+  assertEquals(MANIM_COLORS["RED_C"], "#FC6255");
+  assertEquals(MANIM_COLORS["GREY_C"], "#888888");
+  assertEquals(MANIM_COLORS["GRAY_C"], "#888888"); // GRAY/GREY alias
+  assertEquals(MANIM_COLORS["WHITE"], "#FFFFFF");
+  // hex <-> rgb
+  assertEquals(hexToRgb("#58C4DD"), [0x58 / 255, 0xC4 / 255, 0xDD / 255, 1]);
+  assertEquals(rgbToHex([0x58 / 255, 0xC4 / 255, 0xDD / 255]), "#58C4DD");
+  assertThrows(() => hexToRgb("#12345"), TypeError);
+  assertThrows(() => hexToRgb("#GGGGGG"), TypeError);
+  // interpolate — mirror interpolate_color (linier per komponen)
+  assertEquals(interpolateColor("#000000", "#FFFFFF", 0), "#000000");
+  assertEquals(interpolateColor("#000000", "#FFFFFF", 1), "#FFFFFF");
+  assertEquals(interpolateColor("#000000", "#FFFFFF", 0.5), "#808080");
+  // gradient — stop merata, lewat tengah
+  const grad = colorGradient(["#000000", "#FFFFFF"], 5);
+  assertEquals(grad.length, 5);
+  assertEquals(grad[0], "#000000");
+  assertEquals(grad[4], "#FFFFFF");
+  assertEquals(grad[2], "#808080");
+  assertEquals(colorGradient(["#FF0000"], 3).length, 3); // satu stop diulang
+  assertEquals(colorGradient(["#FF0000"], 0), []);
+  assertEquals(colorGradient([], 4), []);
+  // lookup nama
+  assertEquals(colorByName("blue_c"), "#58C4DD");
+  assertEquals(colorByName("TIDAKADA"), undefined);
 });
 
 // ---- runner Node: jalankan test ter-shim sekuensial (di Deno: no-op) ----

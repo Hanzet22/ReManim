@@ -56,11 +56,25 @@ impl Default for FrameSize {
 #[derive(Debug, Clone, Copy)]
 pub struct RasterRenderer {
     pub size: FrameSize,
+    /// Faktor supersampling anti-aliasing (SSAA). `1` = off (default,
+    /// perilaku byte-identik dengan versi lama); `n >= 2` = render di
+    /// `size * n` lalu box-downsample ke `size` ([`downsample_pixmap`]).
+    /// Lebar stroke ikut diskalakan `n`-kali supaya tebal akhirnya
+    /// konsisten (konvensi ManimCE: stroke dalam pixel layar).
+    pub ssaa: u32,
 }
 
 impl RasterRenderer {
     pub fn new(size: FrameSize) -> Self {
-        Self { size }
+        Self { size, ssaa: 1 }
+    }
+
+    /// Renderer dengan supersampling AA (faktor di-clamp ke 1..=8).
+    pub fn with_ssaa(size: FrameSize, ssaa: u32) -> Self {
+        Self {
+            size,
+            ssaa: ssaa.clamp(1, 8),
+        }
     }
 
     /// Transformasi scene -> pixel (y dibalik), dihitung manual
@@ -88,7 +102,27 @@ impl RasterRenderer {
     /// di-fill sama sekali -> alpha 0 di area kosong (foto transparan,
     /// dipakai [`PhotoExporter`](crate::photo::PhotoExporter)).
     /// Perilaku `render_pixmap` lama tidak berubah.
+    ///
+    /// Bila `ssaa > 1` frame dirender di `size * ssaa` (stroke diskalakan
+    /// `ssaa`-kali) lalu box-downsample ke `size` — tepi lebih halus.
+    /// `ssaa <= 1` byte-identik dengan jalur lama.
     pub fn render_pixmap_bg(&self, vmobjects: &[VMobject], background: Option<Rgba>) -> Pixmap {
+        if self.ssaa > 1 {
+            let f = self.ssaa.clamp(2, 8);
+            let sup = RasterRenderer::new(FrameSize {
+                width: self.size.width.saturating_mul(f),
+                height: self.size.height.saturating_mul(f),
+            })
+            .draw_scene(vmobjects, background, f as f32);
+            downsample_pixmap(&sup, f)
+        } else {
+            self.draw_scene(vmobjects, background, 1.0)
+        }
+    }
+
+    /// Badan render: fill background + gambar semua VMobject (DFS).
+    /// `stroke_scale` = faktor tebal stroke (supersampling).
+    fn draw_scene(&self, vmobjects: &[VMobject], background: Option<Rgba>, stroke_scale: f32) -> Pixmap {
         let mut pixmap =
             Pixmap::new(self.size.width, self.size.height).expect("pixmap alloc gagal");
         if let Some(bg_color) = background {
@@ -99,14 +133,15 @@ impl RasterRenderer {
 
         let t = Transform::identity();
         for v in vmobjects {
-            self.draw_vmobject(&mut pixmap, v, t);
+            self.draw_vmobject(&mut pixmap, v, t, stroke_scale);
         }
         pixmap
     }
 
     /// Gambar satu VMobject (fill + stroke), lalu recurse ke
     /// submobjects — urutan DFS seperti Manim (self dulu, lalu anak).
-    fn draw_vmobject(&self, pixmap: &mut Pixmap, v: &VMobject, t: Transform) {
+    /// `stroke_scale` mengalikan tebal stroke (1.0 = persis konvensi lama).
+    fn draw_vmobject(&self, pixmap: &mut Pixmap, v: &VMobject, t: Transform, stroke_scale: f32) {
         if !v.points().is_empty() {
             if let Some(path) = self.vmobject_to_path(v) {
                 // Fill dulu (di bawah), lalu stroke di atasnya — urutan Manim.
@@ -126,9 +161,11 @@ impl RasterRenderer {
                     let c = to_color(v.stroke_color, v.stroke_opacity);
                     if let Some(color) = c {
                         // Konvensi ManimCE: stroke_width dalam PIXEL layar,
-                        // tidak diskalakan dengan resolusi.
+                        // tidak diskalakan dengan resolusi. Saat supersampling
+                        // buffer n-kali, stroke ikut dikalikan n supaya setelah
+                        // downsample tebal efektifnya tetap sama.
                         let stroke = Stroke {
-                            width: v.stroke_width,
+                            width: v.stroke_width * stroke_scale,
                             line_cap: tiny_skia::LineCap::Round,
                             line_join: tiny_skia::LineJoin::Round,
                             ..Default::default()
@@ -144,7 +181,7 @@ impl RasterRenderer {
             }
         }
         for sub in &v.submobjects {
-            self.draw_vmobject(pixmap, sub, t);
+            self.draw_vmobject(pixmap, sub, t, stroke_scale);
         }
     }
 
@@ -261,6 +298,51 @@ pub fn pixmap_to_png_bytes(pixmap: &Pixmap) -> Vec<u8> {
     pixmap.encode_png().unwrap_or_default()
 }
 
+/// Box-downsample pixmap sebesar `factor` (supersampling anti-alias):
+/// setiap pixel output = rata-rata blok `factor x factor` pixel input,
+/// dihitung di ruang **premultiplied** RGBA (filter box benar di ruang
+/// premultiplied — alpha & warna ter-blend linear).
+///
+/// - `factor <= 1` -> salinan identik byte-per-byte.
+/// - Dimensi tak habis dibagi `factor` -> di-crop (sisa piksel di tepi
+///   kanan/bawah diabaikan), output `floor(w/f) x floor(h/f)`.
+/// - Bila hasil output 0 (pixmap lebih kecil dari factor) -> salinan
+///   input dikembalikan apa adanya.
+pub fn downsample_pixmap(src: &Pixmap, factor: u32) -> Pixmap {
+    let f = factor.max(1) as usize;
+    let ow = (src.width() as usize) / f;
+    let oh = (src.height() as usize) / f;
+    if ow == 0 || oh == 0 {
+        return src.clone();
+    }
+    let mut out = Pixmap::new(ow as u32, oh as u32).expect("pixmap alloc gagal");
+    let data = src.data();
+    let sw = src.width() as usize;
+    let area = (f * f) as u32;
+    let half = area / 2;
+    let out_data = out.data_mut();
+    for oy in 0..oh {
+        for ox in 0..ow {
+            let mut sum = [0u32; 4];
+            for dy in 0..f {
+                let row = (oy * f + dy) * sw;
+                for dx in 0..f {
+                    let idx = (row + ox * f + dx) * 4;
+                    sum[0] += data[idx] as u32;
+                    sum[1] += data[idx + 1] as u32;
+                    sum[2] += data[idx + 2] as u32;
+                    sum[3] += data[idx + 3] as u32;
+                }
+            }
+            let oidx = (oy * ow + ox) * 4;
+            for c in 0..4 {
+                out_data[oidx + c] = ((sum[c] + half) / area) as u8;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,5 +417,148 @@ mod tests {
         let meta = std::fs::metadata(&path).unwrap();
         assert!(meta.len() > 1000);
         let _ = std::fs::remove_file(&path);
+    }
+
+    // ------------------------------------------------------------------
+    // Supersampling: downsample_pixmap + integrasi ssaa
+    // ------------------------------------------------------------------
+
+    /// Pixmap uji dengan warna solid per pixel (premultiplied == straight
+    /// karena alpha penuh).
+    fn solid_pixmap(w: u32, h: u32, rgba: [u8; 4]) -> Pixmap {
+        let mut px = Pixmap::new(w, h).expect("alloc");
+        for p in px.data_mut().chunks_exact_mut(4) {
+            p.copy_from_slice(&rgba);
+        }
+        px
+    }
+
+    #[test]
+    fn downsample_factor_one_is_identity() {
+        let mut px = solid_pixmap(7, 5, [10, 20, 30, 40]);
+        // variasikan beberapa pixel supaya identitas benar-benar dicek
+        px.data_mut()[0..4].copy_from_slice(&[255, 0, 0, 255]);
+        px.data_mut()[16..20].copy_from_slice(&[0, 255, 0, 255]);
+        let out = downsample_pixmap(&px, 1);
+        assert_eq!((out.width(), out.height()), (7, 5));
+        assert_eq!(out.data(), px.data(), "factor 1 = identitas byte");
+        // factor 0 juga diperlakukan sebagai 1
+        let out0 = downsample_pixmap(&px, 0);
+        assert_eq!(out0.data(), px.data());
+    }
+
+    #[test]
+    fn downsample_known_2x2_blocks() {
+        // 4x4: dua blok 2x2 — kiri merah, kanan hijau -> hasil [merah, hijau]
+        let mut px = Pixmap::new(4, 4).expect("alloc");
+        for y in 0..4usize {
+            for x in 0..4usize {
+                let c: [u8; 4] = if x < 2 { [255, 0, 0, 255] } else { [0, 255, 0, 255] };
+                let idx = (y * 4 + x) * 4;
+                px.data_mut()[idx..idx + 4].copy_from_slice(&c);
+            }
+        }
+        let out = downsample_pixmap(&px, 2);
+        assert_eq!((out.width(), out.height()), (2, 2));
+        assert_eq!(&out.data()[0..4], &[255, 0, 0, 255], "blok kiri merah murni");
+        assert_eq!(&out.data()[4..8], &[0, 255, 0, 255], "blok kanan hijau murni");
+
+        // blok campur: 2x2 (1 putih + 3 hitam, semua opaque) -> rata-rata
+        let mut px2 = Pixmap::new(2, 2).expect("alloc");
+        for p in px2.data_mut().chunks_exact_mut(4) {
+            p.copy_from_slice(&[0, 0, 0, 255]);
+        }
+        px2.data_mut()[0..4].copy_from_slice(&[255, 255, 255, 255]);
+        let avg = downsample_pixmap(&px2, 2);
+        assert_eq!((avg.width(), avg.height()), (1, 1));
+        assert_eq!(&avg.data()[0..4], &[64, 64, 64, 255], "rata-rata 255/4 = 64 (rounded)");
+    }
+
+    #[test]
+    fn downsample_odd_dimensions_crop() {
+        // 5x3 uniform, factor 2 -> floor(5/2)=2 x floor(3/2)=1 (kolom/baris
+        // sisa di-crop), warna uniform tetap uniform
+        let px = solid_pixmap(5, 3, [12, 34, 56, 78]);
+        let out = downsample_pixmap(&px, 2);
+        assert_eq!((out.width(), out.height()), (2, 1), "dimensi ganjil di-crop");
+        for p in out.data().chunks_exact(4) {
+            assert_eq!(p, &[12, 34, 56, 78], "uniform tetap uniform");
+        }
+        // hasil lebih kecil: 320x200 -> 160x100
+        let big = solid_pixmap(320, 200, [1, 2, 3, 255]);
+        let small = downsample_pixmap(&big, 2);
+        assert_eq!((small.width(), small.height()), (160, 100));
+    }
+
+    #[test]
+    fn downsample_tiny_pixmap_returns_clone() {
+        // 1x1 dengan factor 4 -> output 0x0 -> fallback salinan
+        let px = solid_pixmap(1, 1, [9, 9, 9, 9]);
+        let out = downsample_pixmap(&px, 4);
+        assert_eq!((out.width(), out.height()), (1, 1));
+        assert_eq!(out.data(), px.data());
+    }
+
+    #[test]
+    fn ssaa_off_is_default_and_byte_identical_path() {
+        // new() = ssaa 1 (perilaku lama); with_ssaa clamp
+        let r = RasterRenderer::new(FrameSize::low());
+        assert_eq!(r.ssaa, 1);
+        let r2 = RasterRenderer::with_ssaa(FrameSize::low(), 0);
+        assert_eq!(r2.ssaa, 1, "clamp bawah ke 1");
+        let r3 = RasterRenderer::with_ssaa(FrameSize::low(), 99);
+        assert_eq!(r3.ssaa, 8, "clamp atas ke 8");
+        // ssaa=1 vs konstruksi lama harus render identik
+        let c = circle(Point3D::ZERO, 2.0);
+        let a = r.render_pixmap(&[c.clone()]);
+        let b = RasterRenderer::with_ssaa(FrameSize::low(), 1).render_pixmap(&[c]);
+        assert_eq!(a.data(), b.data());
+    }
+
+    #[test]
+    fn ssaa_smooths_edges_and_keeps_dims() {
+        let size = FrameSize {
+            width: 200,
+            height: 120,
+        };
+        let c = circle(Point3D::ZERO, 2.0);
+        let plain = RasterRenderer::new(size).render_pixmap(&[c.clone()]);
+        let aa = RasterRenderer::with_ssaa(size, 4).render_pixmap(&[c]);
+        // dimensi output tetap (supersample -> downsample balik)
+        assert_eq!((aa.width(), aa.height()), (200, 120));
+        // piksel AA berbeda dari tanpa AA (tepi lebih halus)
+        assert_ne!(plain.data(), aa.data(), "AA harus mengubah piksel tepi");
+        // background pojok sama-sama hitam opaque
+        assert_eq!(aa.data()[3], 255);
+        assert_eq!(aa.data()[0], 0);
+        // jumlah piksel non-background tidak meledak (downsample benar):
+        // lingkaran radius 2 unit pada skala ~14 px/unit -> area ~2450 px
+        let non_bg = aa
+            .data()
+            .chunks_exact(4)
+            .filter(|p| p[0] != 0 || p[3] != 255)
+            .count();
+        let non_bg_plain = plain
+            .data()
+            .chunks_exact(4)
+            .filter(|p| p[0] != 0 || p[3] != 255)
+            .count();
+        assert!(
+            (non_bg as i64 - non_bg_plain as i64).abs() < 600,
+            "area terisi harus konsisten: aa={non_bg} plain={non_bg_plain}"
+        );
+    }
+
+    #[test]
+    fn ssaa_transparent_background_stays_transparent() {
+        let size = FrameSize {
+            width: 100,
+            height: 80,
+        };
+        let c = circle(Point3D::ZERO, 1.5);
+        let aa = RasterRenderer::with_ssaa(size, 2).render_pixmap_bg(&[c], None);
+        // pojok tetap alpha 0 (downsample premultiplied menjaga transparansi)
+        assert_eq!(aa.data()[3], 0, "pojok tetap transparan");
+        assert_eq!(aa.data()[0], 0);
     }
 }

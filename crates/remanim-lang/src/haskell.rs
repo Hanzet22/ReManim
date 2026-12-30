@@ -6,15 +6,21 @@
 //! - Operator: `+ - * / ^ ** ++ : == /= < <= > >= && || not`, unary minus.
 //!   `/` selalu `Fractional` -> Real; `div`/`mod`/`quot`/`rem` -> Int.
 //! - Definisi `f x y = expr` (pola var/literal/wildcard), guards
-//!   `| cond = e` berantai + `otherwise`, `where` (binding lokal),
-//!   `let ... in`, lambda `\x y -> e`, `if-then-else`
-//! - List: `[1,2,3]`, range `[a..b]` dan `[a,b..c]`, plus builtins standar
-//!   (`head`, `map`, `foldl`, ...)
+//!   `| cond = e` berantai + `otherwise`, `where` (binding lokal, nilai &
+//!   fungsi multi-klausa), `let ... in`, lambda `\x y -> e`, `if-then-else`
+//! - List: `[1,2,3]`, range `[a..b]` dan `[a,b..c]`, comprehension
+//!   `[x*y | x <- xs, y <- ys, odd x]` (generator/guard/`let`), plus
+//!   builtins standar (`head`, `map`, `foldl`, `takeWhile`, `span`,
+//!   `words`, `lines`, `error "msg"`, ...)
 //! - Aplikasi kiri-asosiatif; operator sections `(^2)`, `(2^)`, `(+)`
 //! - `main = print <expr>` -> hasil `Str` dari tampilannya
 //!
 //! Evaluasi eager (lazy tidak wajib) dengan step/depth budget; semua error
 //! parse maupun runtime memuat posisi byte & nomor baris sumber.
+//!
+//! Deviasi dari Haskell asli:
+//! - `iterate f x` dimaterialisasi dengan batas `ITER_CAP` elemen (eager).
+//! - `error "msg"` mengembalikan `LangError` berisi `msg`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -45,7 +51,9 @@ struct Tok2 {
 const RESERVED: &[&str] = &["let", "in", "where", "if", "then", "else"];
 
 /// Simbol dua-karakter dicek sebelum satu-karakter.
-const SYMS2: &[&str] = &["**", "==", "/=", "<=", ">=", "&&", "||", "++", "->", ".."];
+/// `<-` dikenali agar generator comprehension `[x | x <- xs]` jelas;
+/// `x < -1` (dengan spasi) tetap terbaca perbandingan `<` + unary minus.
+const SYMS2: &[&str] = &["**", "==", "/=", "<=", ">=", "&&", "||", "++", "->", "..", "<-"];
 const SYMS1: &[&str] = &[
     "+", "-", "*", "/", "^", "<", ">", "=", "(", ")", "[", "]", ",", "|",
     "\\", ".", ";", ":",
@@ -242,6 +250,24 @@ enum EK {
     Range(Box<Expr>, Option<Box<Expr>>, Option<Box<Expr>>),
     /// `(+)` sebagai nilai fungsi.
     OpFun(String),
+    /// List comprehension `[body | qual1, qual2, ...]`.
+    Comp(Box<Expr>, Vec<Qual>),
+}
+
+/// Satu kualifier list comprehension.
+/// (posisi error per bagian kualifier diambil dari ekspresinya sendiri.)
+#[derive(Debug, Clone)]
+struct Qual(QualK);
+
+/// Jenis kualifier comprehension.
+#[derive(Debug, Clone)]
+enum QualK {
+    /// `pat <- expr` (generator; pola var/wildcard).
+    Gen(Pat, Box<Expr>),
+    /// `let b1 = e1; b2 = e2` (binding lokal, rekursif).
+    Let(Vec<(String, Expr)>),
+    /// Guard boolean.
+    Guard(Box<Expr>),
 }
 
 /// Ekspresi dengan posisi byte untuk pesan error runtime.
@@ -671,7 +697,9 @@ impl<'a> P<'a> {
         None
     }
 
-    /// `[...]`: list literal `[]`/`[1,2]` atau range `[a..b]`/`[a,b..c]`.
+    /// `[...]`: list literal `[]`/`[1,2]`, range `[a..b]`/`[a,b..c]`, atau
+    /// comprehension `[body | qual, ...]` (generator `pat <- list`, `let`,
+    /// guard boolean).
     fn parse_list(&mut self) -> Result<Expr, LangError> {
         let open_pos = self.pos_here();
         self.bump(); // '['
@@ -679,6 +707,9 @@ impl<'a> P<'a> {
             return Ok(Expr { k: EK::List(Vec::new()), pos: open_pos });
         }
         let e1 = self.parse_expr()?;
+        if self.at_sym("|") {
+            return self.parse_comprehension(open_pos, e1);
+        }
         if self.eat_sym(",") {
             let e2 = self.parse_expr()?;
             if self.eat_sym("..") {
@@ -718,6 +749,54 @@ impl<'a> P<'a> {
             self.expect_sym("]")?;
             Ok(Some(e))
         }
+    }
+
+    /// `[body | quals...]` — setelah `|` dipastikan ada.
+    fn parse_comprehension(&mut self, open_pos: usize, body: Expr) -> Result<Expr, LangError> {
+        self.bump(); // '|'
+        let mut quals = Vec::new();
+        loop {
+            if self.eat_ident("let") {
+                let mut binds = Vec::new();
+                loop {
+                    let (n, e) = parse_binding(self)?;
+                    binds.push((n, e));
+                    if self.eat_sym(";") {
+                        continue;
+                    }
+                    break;
+                }
+                quals.push(Qual(QualK::Let(binds)));
+            } else if self.qual_is_gen() {
+                let pat = parse_pat(self)?;
+                self.expect_sym("<-")?;
+                let le = self.parse_expr()?;
+                quals.push(Qual(QualK::Gen(pat, Box::new(le))));
+            } else {
+                let g = self.parse_expr()?;
+                quals.push(Qual(QualK::Guard(Box::new(g))));
+            }
+            if self.eat_sym(",") {
+                continue;
+            }
+            break;
+        }
+        self.expect_sym("]")?;
+        Ok(Expr { k: EK::Comp(Box::new(body), quals), pos: open_pos })
+    }
+
+    /// Kualifier berikut berbentuk generator `pat <- expr`? (ident/nilai
+    /// literal lalu `<-`).
+    fn qual_is_gen(&self) -> bool {
+        match self.peek().map(|t| &t.t) {
+            Some(Tok::Ident(x)) if !RESERVED.contains(&x.as_str()) => {}
+            Some(Tok::Int(_)) => {}
+            _ => return false,
+        }
+        matches!(
+            self.toks.get(self.i + 1).map(|t| &t.t),
+            Some(Tok::Sym("<-"))
+        )
     }
 
     /// `\x y -> body` (pola var/wildcard).
@@ -959,7 +1038,8 @@ fn parse_program(source: &str) -> Result<Program, LangError> {
             let clause = last_clause_mut(&mut defs, pos0, source)?;
             {
                 let mut p = P::new(&toks, source);
-                p.bump(); // 'where'
+                // parse_inline_where memakan 'where' + binding inline
+                // (`where lim = 5` atau `where` berdiri sendiri)
                 parse_inline_where(&mut p, &mut clause.wheres)?;
             }
             li += 1;
@@ -1161,6 +1241,9 @@ struct Cx<'a> {
 const STEP_BUDGET: u64 = 2_000_000;
 const DEPTH_LIMIT: u32 = 100;
 const RANGE_CAP: usize = 1_000_000;
+/// Batas materialisasi `iterate f x` (evaluasi subset ini eager; `iterate`
+/// tidak bisa benar-benar tak hingga — deviation terdokumentasi).
+const ITER_CAP: usize = 10_000;
 
 fn hv_type(v: &HVal) -> &'static str {
     match v {
@@ -1251,6 +1334,63 @@ fn eval_expr(e: &Expr, env: &REnv, cx: &mut Cx) -> Result<HVal, LangError> {
             eval_range(from, next.as_deref(), to.as_deref(), e.pos, env, cx)
         }
         EK::OpFun(op) => Ok(HVal::F(HFn::Op(op.clone()))),
+        EK::Comp(body, quals) => {
+            let mut out = Vec::new();
+            eval_comp(body, quals, 0, env, &mut out, cx)?;
+            Ok(HVal::L(out))
+        }
+    }
+}
+
+/// Evaluasi list comprehension `[body | quals...]` (rekursi per kualifier;
+/// generator berikutnya nested di dalam generator sebelumnya, urutan J-style
+/// ala Haskell: kualifier terakhir berputar tercepat).
+fn eval_comp(
+    body: &Expr,
+    quals: &[Qual],
+    qi: usize,
+    env: &REnv,
+    out: &mut Vec<HVal>,
+    cx: &mut Cx,
+) -> Result<(), LangError> {
+    let Some(q) = quals.get(qi) else {
+        out.push(eval_expr(body, env, cx)?);
+        return Ok(());
+    };
+    match &q.0 {
+        QualK::Gen(pat, le) => {
+            let lv = eval_expr(le, env, cx)?;
+            let xs = match &lv {
+                HVal::L(xs) => xs,
+                other => {
+                    return Err(type_err(cx, le.pos, "generator '<-'", "list", other));
+                }
+            };
+            for x in xs {
+                if let Some(binds) = match_pat(pat, x) {
+                    let env2 = bind_env(binds, env);
+                    eval_comp(body, quals, qi + 1, &env2, out, cx)?;
+                }
+            }
+            Ok(())
+        }
+        QualK::Let(binds) => {
+            // Binding `let` rekursif (thunk yang merujuk env-nya sendiri).
+            let env2: REnv =
+                Rc::new(Env { map: RefCell::new(HashMap::new()), parent: Some(env.clone()) });
+            for (n, be) in binds {
+                env2
+                    .map
+                    .borrow_mut()
+                    .insert(n.clone(), Bnd::Thunk(be.clone(), env2.clone()));
+            }
+            eval_comp(body, quals, qi + 1, &env2, out, cx)
+        }
+        QualK::Guard(g) => match eval_expr(g, env, cx)? {
+            HVal::B(true) => eval_comp(body, quals, qi + 1, env, out, cx),
+            HVal::B(false) => Ok(()),
+            other => Err(type_err(cx, g.pos, "kondisi comprehension", "Bool", &other)),
+        },
     }
 }
 
@@ -1731,6 +1871,9 @@ const BUILTIN_NAMES: &[&str] = &[
     "null", "length", "reverse", "sum", "product", "maximum", "minimum", "show",
     "print", "even", "odd", "id", "div", "mod", "quot", "rem", "map", "filter",
     "zip", "take", "drop", "elem", "replicate", "zipWith", "foldl", "foldr",
+    "unzip", "takeWhile", "dropWhile", "notElem", "concat", "concatMap",
+    "any", "all", "iterate", "span", "break", "splitAt", "words", "unwords",
+    "lines", "error",
 ];
 
 /// Resolve nama builtin menjadi referensi 'static (None = bukan builtin).
@@ -1744,9 +1887,11 @@ fn builtin_arity(n: &str) -> Option<usize> {
         "not" | "negate" | "abs" | "sqrt" | "exp" | "log" | "sin" | "cos" | "tan"
         | "floor" | "ceiling" | "round" | "fromIntegral" | "head" | "tail" | "last"
         | "init" | "null" | "length" | "reverse" | "sum" | "product" | "maximum"
-        | "minimum" | "show" | "print" | "even" | "odd" | "id" => 1,
+        | "minimum" | "show" | "print" | "even" | "odd" | "id" | "unzip"
+        | "concat" | "words" | "unwords" | "lines" | "error" => 1,
         "div" | "mod" | "quot" | "rem" | "map" | "filter" | "zip" | "take" | "drop"
-        | "elem" | "replicate" | "zipWith" => 2,
+        | "elem" | "replicate" | "zipWith" | "takeWhile" | "dropWhile" | "notElem"
+        | "concatMap" | "any" | "all" | "iterate" | "span" | "break" | "splitAt" => 2,
         "foldl" | "foldr" => 3,
         _ => return None,
     })
@@ -2033,6 +2178,187 @@ fn builtin_apply(
                     .ok_or_else(|| lerr(cx.src, pos, "runtime error: arithmetic overflow"))?,
             }))
         }
+        "unzip" => {
+            let xs = as_list(&args[0], name, pos, cx)?;
+            let mut firsts = Vec::with_capacity(xs.len());
+            let mut seconds = Vec::with_capacity(xs.len());
+            for p in xs {
+                match p {
+                    HVal::L(pair) if pair.len() == 2 => {
+                        firsts.push(pair[0].clone());
+                        seconds.push(pair[1].clone());
+                    }
+                    other => {
+                        return Err(type_err(cx, pos, "'unzip'", "list pasangan (pair)", other));
+                    }
+                }
+            }
+            Ok(HVal::L(vec![HVal::L(firsts), HVal::L(seconds)]))
+        }
+        "takeWhile" | "dropWhile" => {
+            let (p, xs) = (&args[0], &args[1]);
+            want_fn(p, name, pos, cx)?;
+            let list = as_list(xs, name, pos, cx)?;
+            let mut cut = 0usize;
+            while cut < list.len() {
+                match apply_fn(p.clone(), list[cut].clone(), pos, cx)? {
+                    HVal::B(true) => cut += 1,
+                    HVal::B(false) => break,
+                    other => {
+                        return Err(type_err(cx, pos, &format!("'{name}' predikat"), "Bool", &other))
+                    }
+                }
+            }
+            Ok(if name == "takeWhile" {
+                HVal::L(list[..cut].to_vec())
+            } else {
+                HVal::L(list[cut..].to_vec())
+            })
+        }
+        "notElem" => {
+            let (x, xs) = (&args[0], &args[1]);
+            Ok(HVal::B(!as_list(xs, name, pos, cx)?.iter().any(|y| eq_val(x, y))))
+        }
+        "concat" => {
+            let mut out = Vec::new();
+            for part in as_list(&args[0], name, pos, cx)? {
+                match part {
+                    HVal::L(items) => out.extend(items.iter().cloned()),
+                    other => {
+                        return Err(type_err(cx, pos, "'concat'", "list of list", other));
+                    }
+                }
+            }
+            Ok(HVal::L(out))
+        }
+        "concatMap" => {
+            let (f, xs) = (&args[0], &args[1]);
+            want_fn(f, name, pos, cx)?;
+            let mut out = Vec::new();
+            for x in as_list(xs, name, pos, cx)? {
+                match apply_fn(f.clone(), x.clone(), pos, cx)? {
+                    HVal::L(items) => out.extend(items),
+                    other => {
+                        return Err(type_err(cx, pos, "'concatMap'", "list of list", &other));
+                    }
+                }
+            }
+            Ok(HVal::L(out))
+        }
+        "any" | "all" => {
+            let (p, xs) = (&args[0], &args[1]);
+            want_fn(p, name, pos, cx)?;
+            let mut hit = name == "all";
+            for x in as_list(xs, name, pos, cx)? {
+                match apply_fn(p.clone(), x.clone(), pos, cx)? {
+                    HVal::B(true) => {
+                        if name == "any" {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    HVal::B(false) => {
+                        if name == "all" {
+                            hit = false;
+                            break;
+                        }
+                    }
+                    other => {
+                        return Err(type_err(cx, pos, &format!("'{name}' predikat"), "Bool", &other))
+                    }
+                }
+            }
+            Ok(HVal::B(hit))
+        }
+        "iterate" => {
+            // Evaluasi subset ini eager: `iterate` dimaterialisasi dengan batas
+            // ITER_CAP; bila langkah generator gagal (mis. overflow), list
+            // dipotong di situ — mendekati semantik lazy untuk pola
+            // `take n (iterate f x)`.
+            let (f, x0) = (args[0].clone(), args[1].clone());
+            want_fn(&f, name, pos, cx)?;
+            let mut out = Vec::new();
+            let mut cur = x0;
+            out.push(cur.clone());
+            for _ in 1..ITER_CAP {
+                match apply_fn(f.clone(), cur, pos, cx) {
+                    Ok(next) => {
+                        cur = next;
+                        out.push(cur.clone());
+                    }
+                    Err(_) => break,
+                }
+            }
+            Ok(HVal::L(out))
+        }
+        "span" | "break" => {
+            let (p, xs) = (&args[0], &args[1]);
+            want_fn(p, name, pos, cx)?;
+            let list = as_list(xs, name, pos, cx)?;
+            let mut cut = 0usize;
+            while cut < list.len() {
+                match apply_fn(p.clone(), list[cut].clone(), pos, cx)? {
+                    HVal::B(true) => {
+                        if name == "break" {
+                            break;
+                        }
+                        cut += 1;
+                    }
+                    HVal::B(false) => {
+                        if name == "span" {
+                            break;
+                        }
+                        cut += 1;
+                    }
+                    other => {
+                        return Err(type_err(cx, pos, &format!("'{name}' predikat"), "Bool", &other))
+                    }
+                }
+            }
+            Ok(HVal::L(vec![
+                HVal::L(list[..cut].to_vec()),
+                HVal::L(list[cut..].to_vec()),
+            ]))
+        }
+        "splitAt" => {
+            let n = as_int_arg(&args[0], name, pos, cx)?;
+            let xs = as_list(&args[1], name, pos, cx)?;
+            let k = n.clamp(0, xs.len() as i64) as usize;
+            Ok(HVal::L(vec![
+                HVal::L(xs[..k].to_vec()),
+                HVal::L(xs[k..].to_vec()),
+            ]))
+        }
+        "words" | "lines" => {
+            let s = match &args[0] {
+                HVal::S(s) => s.clone(),
+                other => return Err(type_err(cx, pos, name, "String", &other)),
+            };
+            let parts: Vec<HVal> = if name == "words" {
+                s.split_whitespace().map(|w| HVal::S(w.to_string())).collect()
+            } else {
+                hlines(&s)
+            };
+            Ok(HVal::L(parts))
+        }
+        "unwords" => {
+            let xs = as_list(&args[0], name, pos, cx)?;
+            let mut parts = Vec::with_capacity(xs.len());
+            for v in xs {
+                match v {
+                    HVal::S(s) => parts.push(s.clone()),
+                    other => return Err(type_err(cx, pos, "'unwords'", "String", other)),
+                }
+            }
+            Ok(HVal::S(parts.join(" ")))
+        }
+        "error" => {
+            let msg = match &args[0] {
+                HVal::S(s) => s.clone(),
+                other => show_hv(other),
+            };
+            Err(lerr(cx.src, pos, msg))
+        }
         "foldl" => {
             let (f, z, xs) = (&args[0], &args[1], &args[2]);
             want_fn(f, name, pos, cx)?;
@@ -2059,6 +2385,24 @@ fn builtin_apply(
             format!("runtime error: builtin '{name}' tidak dikenal"),
         )),
     }
+}
+
+/// `lines` ala Haskell: split `'\n'`, buang satu string kosong di akhir bila
+/// sumber berakhir newline; `\r` trailing (CRLF) di-strip per baris.
+fn hlines(s: &str) -> Vec<HVal> {
+    if s.is_empty() {
+        return Vec::new();
+    }
+    let mut parts: Vec<&str> = s.split('\n').collect();
+    if let Some(last) = parts.last() {
+        if last.is_empty() {
+            parts.pop();
+        }
+    }
+    parts
+        .into_iter()
+        .map(|p| HVal::S(p.trim_end_matches('\r').to_string()))
+        .collect()
 }
 
 /// Akumulator numerik untuk `sum`/`product` (Int murni tetap Int).
@@ -2555,5 +2899,201 @@ mod tests {
     fn partial_application_works() {
         let v = hev("add x y = x + y\ninc = add 1\ninc 41");
         assert_eq!(v, LangValue::Int(42));
+    }
+
+    // ---- list comprehension ----
+
+    #[test]
+    fn comp_single_generator() {
+        let v = hev("[x * x | x <- [1..5]]");
+        assert_eq!(v, lst(&[1, 4, 9, 16, 25]));
+    }
+
+    #[test]
+    fn comp_two_generators_order() {
+        // kualifier terakhir berputar tercepat (ala Haskell)
+        let v = hev("[x * y | x <- [1..3], y <- [4, 5]]");
+        assert_eq!(v, lst(&[4, 5, 8, 10, 12, 15]));
+    }
+
+    #[test]
+    fn comp_dependent_generator() {
+        let v = hev("[x * y | x <- [1..3], y <- [1..x]]");
+        assert_eq!(v, lst(&[1, 2, 4, 3, 6, 9]));
+    }
+
+    #[test]
+    fn comp_guard() {
+        let v = hev("[x | x <- [1..10], odd x]");
+        assert_eq!(v, lst(&[1, 3, 5, 7, 9]));
+    }
+
+    #[test]
+    fn comp_multiple_guards() {
+        let v = hev("[x | x <- [1..20], even x, x > 6]");
+        assert_eq!(v, lst(&[8, 10, 12, 14, 16, 18, 20]));
+    }
+
+    #[test]
+    fn comp_let_binding() {
+        // y = x^2 -> x * y = x^3
+        let v = hev("[x * y | x <- [1..3], let y = x * x]");
+        assert_eq!(v, lst(&[1, 8, 27]));
+        let v = hev("[x + k | x <- [1..3], let k = 10]");
+        assert_eq!(v, lst(&[11, 12, 13]));
+    }
+
+    #[test]
+    fn comp_wildcard_pattern() {
+        let v = hev("[0 | _ <- [1..3]]");
+        assert_eq!(v, lst(&[0, 0, 0]));
+    }
+
+    #[test]
+    fn comp_int_pattern_skips() {
+        // pola literal: elemen tak cocok dilewati (ala Haskell)
+        let v = hev("[x | 1 <- [1, 2, 1, 3], x <- [10]]");
+        assert_eq!(v, lst(&[10, 10]));
+    }
+
+    #[test]
+    fn comp_nested_inside_call() {
+        let v = hev("sum [x | x <- [1..10], even x]");
+        assert_eq!(v, LangValue::Int(30));
+    }
+
+    #[test]
+    fn comp_guard_uses_where_bound() {
+        let v = hev("pick xs = [x | x <- xs, x > lim]\n  where lim = 5\npick [1..10]");
+        assert_eq!(v, lst(&[6, 7, 8, 9, 10]));
+    }
+
+    // ---- where tambahan ----
+
+    #[test]
+    fn where_binding_in_guard_condition() {
+        let v = hev("f n | n > lim = 1 | otherwise = 0\n  where lim = 5\nf 7");
+        assert_eq!(v, LangValue::Int(1));
+        let v = hev("f n | n > lim = 1 | otherwise = 0\n  where lim = 5\nf 3");
+        assert_eq!(v, LangValue::Int(0));
+    }
+
+    #[test]
+    fn where_bindings_reference_each_other() {
+        let v = hev("area r = pi * r2 where r2 = r * r\narea 2");
+        assert!(near(&v, 12.566370614359172), "got {v:?}");
+    }
+
+    #[test]
+    fn where_recursive_helper_multi_clause() {
+        let v = hev(
+            "countdown n = go n\n  where\n    go 0 = \"done\"\n    go k = go (k - 1)\ncountdown 5",
+        );
+        assert_eq!(v, LangValue::Str("done".to_string()));
+    }
+
+    // ---- builtins tambahan ----
+
+    #[test]
+    fn unzip_pairs() {
+        let v = hev("unzip (zip [1,2,3] [10,20,30])");
+        assert_eq!(
+            v,
+            LangValue::List(vec![lst(&[1, 2, 3]), lst(&[10, 20, 30])])
+        );
+    }
+
+    #[test]
+    fn take_while_drop_while() {
+        assert_eq!(hev("takeWhile (< 5) [1..10]"), lst(&[1, 2, 3, 4]));
+        assert_eq!(hev("dropWhile (< 5) [1..10]"), lst(&[5, 6, 7, 8, 9, 10]));
+        assert_eq!(hev("takeWhile even [2, 4, 5, 6]"), lst(&[2, 4]));
+    }
+
+    #[test]
+    fn not_elem_works() {
+        assert_eq!(hev("notElem 9 [1..5]"), LangValue::Bool(true));
+        assert_eq!(hev("notElem 3 [1..5]"), LangValue::Bool(false));
+    }
+
+    #[test]
+    fn concat_and_concat_map() {
+        assert_eq!(hev("concat [[1, 2], [], [3]]"), lst(&[1, 2, 3]));
+        let v = hev("concatMap (\\x -> [x, -x]) [1, 2]");
+        assert_eq!(v, lst(&[1, -1, 2, -2]));
+    }
+
+    #[test]
+    fn any_all_predicates() {
+        assert_eq!(hev("any even [1, 3, 4]"), LangValue::Bool(true));
+        assert_eq!(hev("any even [1, 3, 5]"), LangValue::Bool(false));
+        assert_eq!(hev("all even [2, 4]"), LangValue::Bool(true));
+        assert_eq!(hev("all even [2, 5]"), LangValue::Bool(false));
+        assert_eq!(hev("any even []"), LangValue::Bool(false));
+        assert_eq!(hev("all even []"), LangValue::Bool(true));
+    }
+
+    #[test]
+    fn iterate_with_take() {
+        let v = hev("take 5 (iterate (* 2) 1)");
+        assert_eq!(v, lst(&[1, 2, 4, 8, 16]));
+        let v = hev("sum (take 10 (iterate (+ 1) 0))");
+        assert_eq!(v, LangValue::Int(45));
+    }
+
+    #[test]
+    fn span_break_split_at() {
+        assert_eq!(
+            hev("span (< 3) [1, 2, 3, 4]"),
+            LangValue::List(vec![lst(&[1, 2]), lst(&[3, 4])])
+        );
+        assert_eq!(
+            hev("break (== 3) [1, 2, 3, 4]"),
+            LangValue::List(vec![lst(&[1, 2]), lst(&[3, 4])])
+        );
+        assert_eq!(
+            hev("splitAt 2 [1, 2, 3, 4]"),
+            LangValue::List(vec![lst(&[1, 2]), lst(&[3, 4])])
+        );
+    }
+
+    #[test]
+    fn words_unwords_lines() {
+        assert_eq!(hev("words \"a  b c\""), LangValue::List(vec![
+            LangValue::Str("a".into()),
+            LangValue::Str("b".into()),
+            LangValue::Str("c".into()),
+        ]));
+        assert_eq!(
+            hev("unwords (words \"a b c\")"),
+            LangValue::Str("a b c".into())
+        );
+        assert_eq!(hev("lines \"x\\ny\\nz\""), LangValue::List(vec![
+            LangValue::Str("x".into()),
+            LangValue::Str("y".into()),
+            LangValue::Str("z".into()),
+        ]));
+        assert_eq!(hev("length (words \"\")"), LangValue::Int(0));
+        assert_eq!(hev("length (lines \"a\\n\")"), LangValue::Int(1));
+    }
+
+    #[test]
+    fn error_raises_lang_error() {
+        let e = herr("error \"pembagian gagal\"");
+        assert!(e.message.contains("pembagian gagal"), "msg: {}", e.message);
+        assert_eq!(e.line, 1);
+        // error di dalam guard/definisi juga memicu LangError
+        let e = herr("f x | x < 0 = error \"negatif\" | otherwise = x\nf (-1)");
+        assert!(e.message.contains("negatif"), "msg: {}", e.message);
+    }
+
+    // ---- literal negatif ----
+
+    #[test]
+    fn negative_literals_in_lists_and_ranges() {
+        assert_eq!(hev("[1, -2, 3]"), lst(&[1, -2, 3]));
+        assert_eq!(hev("[-1, -2..-5]"), lst(&[-1, -2, -3, -4, -5]));
+        assert_eq!(hev("abs (-3)"), LangValue::Int(3));
+        assert_eq!(hev("take 2 [1, -1..-10]"), lst(&[1, -1]));
     }
 }

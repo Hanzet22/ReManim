@@ -296,6 +296,47 @@ impl NumberLine {
             .collect()
     }
 
+    /// Padanan `get_tick_marks()`: VGroup berisi garis tick saja
+    /// (tanpa garis sumbu, tip, atau label) pada posisi
+    /// [`NumberLine::tick_values`], menembus garis dua sisi sejauh
+    /// `tick_length / 2` seperti pada [`NumberLine::build`].
+    pub fn get_tick_marks(&self) -> VMobject {
+        let half = UP * (self.tick_length / 2.0);
+        let ticks: Vec<VMobject> = self
+            .tick_values()
+            .iter()
+            .map(|v| {
+                let p = self.number_to_point(*v);
+                line(p - half, p + half)
+            })
+            .collect();
+        VMobject::vgroup(ticks)
+    }
+
+    /// Padanan `get_tick_labels()`: VGroup label digit (font
+    /// [`BuiltinStrokeFont`]) untuk setiap nilai tick, diletakkan di
+    /// bawah garis pada posisi tick — layout sama persis dengan label
+    /// pada [`NumberLine::build`]. Kosong bila `label_height == 0`
+    /// (label dinonaktifkan).
+    pub fn get_tick_labels(&self) -> VMobject {
+        if self.label_height <= 0.0 {
+            return VMobject::new();
+        }
+        let decimals = decimals_for_step(self.step as f64);
+        let labels: Vec<VMobject> = self
+            .tick_values()
+            .iter()
+            .map(|v| {
+                let p = self.number_to_point(*v);
+                let mut label = digit_text(&format_label(*v, decimals), self.label_height);
+                let baseline_y = p.y - self.tick_length / 2.0 - self.label_buff;
+                label.shift(Point3D::new(p.x, baseline_y, 0.0));
+                label
+            })
+            .collect();
+        VMobject::vgroup(labels)
+    }
+
     /// Bangun VMobject: VGroup `[garis, tick..., (tip), (label...)]`.
     /// Label berupa [`digit_text`] per tick (di bawah garis).
     pub fn build(&self) -> VMobject {
@@ -666,6 +707,56 @@ mod tests {
         assert_eq!(neg.tick_values(), vec![-4.0, -2.0, 0.0, 2.0, 4.0]);
         let bad = NumberLine::new(0.0, 8.0, 0.0);
         assert!(bad.tick_values().is_empty());
+    }
+
+    // --- helper tick (get_tick_marks / get_tick_labels) ----------------------
+
+    #[test]
+    fn get_tick_marks_only_tick_lines() {
+        let nl = NumberLine::new(0.0, 8.0, 1.0).with_length(10.0);
+        let marks = nl.get_tick_marks();
+        assert_eq!(marks.submobjects.len(), nl.tick_values().len(), "satu garis per tick");
+        // tick di angka 0 -> x = -5, menembus garis +- tick_length/2
+        let t0 = &marks.submobjects[0];
+        assert!(approx(t0.points()[0].x, -5.0));
+        assert!(approx(t0.points()[0].y, -0.06) && approx(t0.points()[3].y, 0.06));
+        // tanpa tip / label / garis sumbu
+        assert_eq!(marks.family_curve_count(), marks.submobjects.len());
+        let (min, max) = marks.bounding_box().unwrap();
+        assert!(approx(max.y - min.y, 0.12));
+    }
+
+    #[test]
+    fn get_tick_labels_match_build_layout() {
+        let nl = NumberLine::new(0.0, 8.0, 1.0)
+            .with_length(10.0)
+            .with_labels(0.4);
+        let labels = nl.get_tick_labels();
+        assert_eq!(labels.submobjects.len(), nl.tick_values().len());
+        // posisi label sama dengan label yang dihasilkan build():
+        // bandingkan bbox label pertama ("0") dengan build
+        let built = nl.build();
+        let built_label = &built.submobjects[2]; // [line, tick0, label0, ...]
+        let (lmin, lmax) = labels.submobjects[0].bounding_box().unwrap();
+        let (bmin, bmax) = built_label.bounding_box().unwrap();
+        assert!(approx(lmin.x, bmin.x) && approx(lmax.y, bmax.y));
+        assert!(approx((lmin.x + lmax.x) / 2.0, -5.0), "label di bawah tick 0");
+        // tanpa label -> kosong
+        let bare = NumberLine::new(0.0, 8.0, 1.0);
+        assert_eq!(bare.get_tick_labels().num_curves(), 0);
+        assert!(bare.get_tick_labels().submobjects.is_empty());
+    }
+
+    #[test]
+    fn get_tick_labels_decimal_step() {
+        let nl = NumberLine::new(0.0, 2.0, 0.5)
+            .with_length(10.0)
+            .with_labels(0.3);
+        let labels = nl.get_tick_labels();
+        // label tick kedua = "0.5" (3 karakter termasuk titik desimal)
+        let l05 = &labels.submobjects[1];
+        assert_eq!(l05.submobjects.len(), 3, "0 . 5");
+        assert_eq!(l05.submobjects[1].num_curves(), 1, "titik desimal");
     }
 
     // --- Axes ----------------------------------------------------------------

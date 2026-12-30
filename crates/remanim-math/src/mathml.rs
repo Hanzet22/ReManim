@@ -26,7 +26,114 @@ enum XmlNode {
     Text(String),
 }
 
-/// Entity XML dasar + numeric references.
+/// Tabel entitas MathML/HTML bernama yang umum (subset W3C entity set):
+/// huruf Yunani, operator, relasi, panah, spasi, dan operator tak
+/// terlihat. Spasi negatif (`&NegativeThickSpace;` dll.) semuanya
+/// U+200B ZERO WIDTH SPACE menurut spesifikasi — konvensi MathML
+/// menafsirkannya sebagai spasi negatif.
+fn named_entity(name: &str) -> Option<char> {
+    Some(match name {
+        // XML dasar
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        // Yunani kecil
+        "alpha" => 'α', "beta" => 'β', "gamma" => 'γ', "delta" => 'δ',
+        "epsilon" => 'ε', "varepsilon" => 'ε', "zeta" => 'ζ', "eta" => 'η',
+        "theta" => 'θ', "iota" => 'ι', "kappa" => 'κ', "varkappa" => 'ϰ',
+        "lambda" => 'λ', "mu" => 'μ', "nu" => 'ν', "xi" => 'ξ',
+        "omicron" => 'ο', "pi" => 'π', "rho" => 'ρ', "varrho" => 'ϱ',
+        "sigma" => 'σ', "sigmaf" => 'ς', "varsigma" => 'ς', "tau" => 'τ',
+        "upsilon" => 'υ', "phi" => 'φ', "varphi" => 'ϕ', "chi" => 'χ',
+        "psi" => 'ψ', "omega" => 'ω',
+        // Yunani besar
+        "Alpha" => 'Α', "Beta" => 'Β', "Gamma" => 'Γ', "Delta" => 'Δ',
+        "Epsilon" => 'Ε', "Zeta" => 'Ζ', "Eta" => 'Η', "Theta" => 'Θ',
+        "Iota" => 'Ι', "Kappa" => 'Κ', "Lambda" => 'Λ', "Mu" => 'Μ',
+        "Nu" => 'Ν', "Xi" => 'Ξ', "Omicron" => 'Ο', "Pi" => 'Π',
+        "Rho" => 'Ρ', "Sigma" => 'Σ', "Tau" => 'Τ', "Upsilon" => 'Υ',
+        "Phi" => 'Φ', "Chi" => 'Χ', "Psi" => 'Ψ', "Omega" => 'Ω',
+        // varian Yunani
+        "thetasym" => 'ϑ', "vartheta" => 'ϑ', "upsih" => 'ϒ',
+        "piv" => 'ϖ', "varpi" => 'ϖ', "gammad" => 'ϝ', "Gammad" => 'Ϝ',
+        "digamma" => 'ϝ', "Digamma" => 'Ϝ',
+        // operator biner
+        "plus" => '+', "minus" => '-', "lowast" => '∗', "ast" => '∗',
+        "star" => '⋆', "times" => '×', "div" => '÷', "cdot" => '·',
+        "sdot" => '·', "pm" => '±', "PlusMinus" => '±', "mp" => '∓',
+        "circ" => '∘', "oplus" => '⊕', "ominus" => '⊖', "otimes" => '⊗',
+        "odot" => '⊙', "cup" => '∪', "cap" => '∩', "wedge" => '∧',
+        "land" => '∧', "vee" => '∨', "lor" => '∨', "dagger" => '†',
+        "Dagger" => '‡', "bull" => '•', "bullet" => '•',
+        // relasi
+        "le" => '≤', "leq" => '≤', "ge" => '≥', "geq" => '≥',
+        "ne" => '≠', "neq" => '≠', "equiv" => '≡', "approx" => '≈',
+        "asymp" => '≍', "sim" => '∼', "simeq" => '≃', "cong" => '≅',
+        "prop" => '∝', "propto" => '∝', "sub" => '⊂', "subset" => '⊂',
+        "sup" => '⊃', "supset" => '⊃', "sube" => '⊆', "subseteq" => '⊆',
+        "supe" => '⊇', "supseteq" => '⊇', "isin" => '∈', "in" => '∈',
+        "notin" => '∉', "ni" => '∋', "mid" => '∣', "parallel" => '∥',
+        "perp" => '⊥', "angle" => '∠', "tbrk" => '⎴',
+        // logika & kuantor
+        "forall" => '∀', "exist" => '∃', "not" => '¬', "neg" => '¬',
+        "there4" => '∴', "therefore" => '∴', "because" => '∵',
+        // himpunan kosong
+        "empty" => '∅', "emptyset" => '∅', "varnothing" => '∅',
+        // big op & integral
+        "sum" => '∑', "prod" => '∏', "int" => '∫', "coprod" => '∐',
+        "conint" => '∮', "oint" => '∮',
+        // geometri & lainnya
+        "infin" => '∞', "part" => '∂', "nabla" => '∇', "surd" => '√',
+        "sqrt" => '√', "prime" => '′', "deg" => '°', "degree" => '°',
+        "ell" => 'ℓ', "aleph" => 'ℵ', "hbar" => 'ℏ', "Re" => 'ℜ',
+        "Im" => 'ℑ', "wp" => '℘', "weierp" => '℘',
+        // dots
+        "ldots" => '…', "hellip" => '…', "cdots" => '⋯', "vdots" => '⋮',
+        "ddots" => '⋱',
+        // delimiter bernama
+        "lceil" => '⌈', "rceil" => '⌉', "lfloor" => '⌊', "rfloor" => '⌋',
+        "langle" => '〈', "rangle" => '〉', "lang" => '〈', "rang" => '〉',
+        "Vert" => '‖',
+        // panah
+        "rarr" => '→', "rightarrow" => '→', "to" => '→',
+        "larr" => '←', "leftarrow" => '←', "gets" => '←',
+        "harr" => '↔', "leftrightarrow" => '↔', "uarr" => '↑',
+        "uparrow" => '↑', "darr" => '↓', "downarrow" => '↓',
+        "rArr" => '⇒', "Rightarrow" => '⇒', "implies" => '⇒',
+        "lArr" => '⇐', "Leftarrow" => '⇐', "hArr" => '⇔',
+        "Leftrightarrow" => '⇔', "iff" => '⇔', "mapsto" => '↦',
+        "crarr" => '↵', "upharpoonright" => '↾',
+        // spasi (lebar di-tokentag; lihat `space_em`)
+        "thinsp" => '\u{2009}', "ThinSpace" => '\u{2009}',
+        "VeryThinSpace" => '\u{200A}', "HairSpace" => '\u{200A}',
+        "MediumSpace" => '\u{2005}', "ThickSpace" => '\u{2005}',
+        "ensp" => '\u{2002}', "emsp" => '\u{2003}',
+        "numsp" => '\u{2007}', "puncsp" => '\u{2008}',
+        // spasi negatif — semuanya U+200B menurut dict MathML
+        "NegativeThickSpace" => '\u{200B}',
+        "NegativeMediumSpace" => '\u{200B}',
+        "NegativeThinSpace" => '\u{200B}',
+        "NegativeVeryThinSpace" => '\u{200B}',
+        "negative_thick_space" => '\u{200B}',
+        "negative_medium_space" => '\u{200B}',
+        "negative_thin_space" => '\u{200B}',
+        "negative_very_thin_space" => '\u{200B}',
+        // operator tak terlihat
+        "InvisibleTimes" => '\u{2062}', "it" => '\u{2062}',
+        "InvisibleComma" => '\u{2063}', "ic" => '\u{2063}',
+        "ApplyFunction" => '\u{2061}', "af" => '\u{2061}',
+        "FunctionApplication" => '\u{2061}',
+        "InvisiblePlus" => '\u{2064}', "ip" => '\u{2064}',
+        // accent bawah/atas untuk mover/munder
+        "UnderBar" => '\u{0332}', "OverBar" => '\u{00AF}',
+        "OverVec" => '\u{20D7}', "OverTilde" => '\u{0303}',
+        _ => return None,
+    })
+}
+
+/// Entity XML dasar + tabel bernama + numeric references.
 fn decode_entities(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
@@ -36,29 +143,23 @@ fn decode_entities(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == '&' {
-            // cari ';'
+            // cari ';' — nama entitas terpanjang yang didukung
+            // ("negative_very_thin_space" = 24 char) butuh jendela >= 26
             let mut j = i + 1;
-            while j < bytes.len() && bytes[j] != ';' && j - i < 12 {
+            while j < bytes.len() && bytes[j] != ';' && j - i < 32 {
                 j += 1;
             }
             if j < bytes.len() && bytes[j] == ';' {
                 let name: String = bytes[i + 1..j].iter().collect();
-                let rep = match name.as_str() {
-                    "amp" => Some('&'),
-                    "lt" => Some('<'),
-                    "gt" => Some('>'),
-                    "quot" => Some('"'),
-                    "apos" => Some('\''),
-                    _ => {
-                        if let Some(hex) = name.strip_prefix("#x").or(name.strip_prefix("#X")) {
-                            u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
-                        } else if let Some(dec) = name.strip_prefix('#') {
-                            dec.parse::<u32>().ok().and_then(char::from_u32)
-                        } else {
-                            None
-                        }
+                let rep = named_entity(&name).or_else(|| {
+                    if let Some(hex) = name.strip_prefix("#x").or(name.strip_prefix("#X")) {
+                        u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+                    } else if let Some(dec) = name.strip_prefix('#') {
+                        dec.parse::<u32>().ok().and_then(char::from_u32)
+                    } else {
+                        None
                     }
-                };
+                });
                 if let Some(c) = rep {
                     out.push(c);
                     i = j + 1;
@@ -249,39 +350,90 @@ pub fn parse(mathml: &str) -> Result<MathNode, MathError> {
         // toleran: kalau user kasih elemen dalam langsung (mis. mfrac)
         return elem_to_node(&root);
     }
-    let children = root.child_elems();
+    row_like_nodes(&root, false)
+}
+
+/// Node untuk element baris-sejajar (math/mrow/mstyle/...): children
+/// berurutan, dengan toleransi teks polos tanpa element anak
+/// (mis. `<math>x+1</math>` — tiap char diklasifikasi via `classify`).
+/// `unwrap_single` = satu anak element tidak dibungkus Row (perilaku
+/// lama mstyle, supaya round-trip LaTeX tetap identik).
+fn row_like_nodes(e: &XmlElem, unwrap_single: bool) -> Result<MathNode, MathError> {
     let mut nodes = Vec::new();
-    for e in children {
-        nodes.push(elem_to_node(e)?);
+    for c in e.child_elems() {
+        nodes.push(elem_to_node(c)?);
+    }
+    if nodes.is_empty() {
+        let t = e.text();
+        if !t.trim().is_empty() {
+            return Ok(bare_text_row(&t));
+        }
+    }
+    if unwrap_single && nodes.len() == 1 {
+        return Ok(nodes.pop().unwrap());
     }
     Ok(MathNode::Row(nodes))
+}
+
+/// Teks polos tanpa tag: tiap char jadi Symbol sesuai `classify` —
+/// '2+3' dapat Digit/Operator/Digit sehingga spacing tetap benar.
+fn bare_text_row(text: &str) -> MathNode {
+    MathNode::Row(
+        text.chars()
+            .filter(|c| !is_invisible_op(*c))
+            .map(|ch| MathNode::Symbol {
+                ch,
+                class: classify(ch),
+            })
+            .collect(),
+    )
+}
+
+/// Sel mtd: element anak berurutan; toleran teks polos saat tidak ada
+/// element anak sama sekali; sel kosong -> Row kosong.
+fn mtd_cell(td: &XmlElem) -> Result<MathNode, MathError> {
+    let mut inner = Vec::new();
+    for c in td.child_elems() {
+        inner.push(elem_to_node(c)?);
+    }
+    if inner.is_empty() {
+        let t = td.text();
+        if !t.trim().is_empty() {
+            return Ok(bare_text_row(&t));
+        }
+    }
+    Ok(MathNode::Row(inner))
 }
 
 fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
     match e.tag.as_str() {
         "math" | "mrow" | "mpadded" | "semantics" | "merror" => {
-            let mut nodes = Vec::new();
-            for c in e.child_elems() {
-                nodes.push(elem_to_node(c)?);
-            }
-            Ok(MathNode::Row(nodes))
+            row_like_nodes(e, false)
         }
         "mstyle" => {
-            // simpan attrs minimal: displaystyle & mathvariant
-            let mut nodes = Vec::new();
-            for c in e.child_elems() {
-                nodes.push(elem_to_node(c)?);
+            // simpan attrs: mathvariant, scriptlevel & displaystyle
+            let mut node = row_like_nodes(e, true)?;
+            if let Some(v) = e.attr("mathvariant") {
+                if let Some(var) = parse_mathvariant(v) {
+                    node = MathNode::Font {
+                        body: Box::new(node),
+                        variant: var,
+                    };
+                } else if is_charmapped_variant(v) {
+                    // monospace/double-struck: petakan karakter langsung
+                    // ke blok Mathematical Alphanumeric (tanpa wrapper)
+                    apply_variant_chars(&mut node, v);
+                }
             }
-            // satu anak -> langsung (hindari double-wrap Row)
-            let mut node = match nodes.len() {
-                1 => nodes.pop().unwrap(),
-                _ => MathNode::Row(nodes),
-            };
-            if let Some(v) = e.attr("mathvariant").and_then(parse_mathvariant) {
-                node = MathNode::Font {
-                    body: Box::new(node),
-                    variant: v,
-                };
+            // scriptlevel: tiap level mengecilkan konten satu SCRIPT_SCALE
+            // (level negatif — memperbesar — tidak didukung, diabaikan)
+            if let Some(level) = e.attr("scriptlevel").and_then(parse_scriptlevel) {
+                for _ in 0..level {
+                    node = MathNode::Font {
+                        body: Box::new(node),
+                        variant: crate::node::MathVariant::Script,
+                    };
+                }
             }
             if let Some(ds) = e.attr("displaystyle") {
                 node = MathNode::Style {
@@ -292,8 +444,10 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
             Ok(node)
         }
         "menclose" => {
-            // notation: box / box-notch -> kotak poliline,
-            // updiagonalstrike -> \not, top/bottom -> \overline/\underline
+            // notation: box / box-notch / rounded / longdiv / actuarial ->
+            // kotak poliline; updiagonalstrike -> \not;
+            // top/bottom -> \overline/\underline. Notasi lain (circle,
+            // circlebox, phasorangle, dsb.) fallback ke box.
             let notation = e.attr("notation").unwrap_or("box").to_string();
             let mut nodes = Vec::new();
             for c in e.child_elems() {
@@ -314,6 +468,21 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
                 Ok(MathNode::OverUnder { base: body, over: true })
             } else if notation.contains("bottom") {
                 Ok(MathNode::OverUnder { base: body, over: false })
+            } else if notation.contains("longdiv") {
+                Ok(MathNode::Enclose {
+                    body,
+                    kind: crate::node::EncloseKind::Longdiv,
+                })
+            } else if notation.contains("actuarial") {
+                Ok(MathNode::Enclose {
+                    body,
+                    kind: crate::node::EncloseKind::Actuarial,
+                })
+            } else if notation.contains("rounded") {
+                Ok(MathNode::Enclose {
+                    body,
+                    kind: crate::node::EncloseKind::Rounded,
+                })
             } else {
                 Ok(MathNode::Enclose {
                     body,
@@ -323,40 +492,47 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
         }
         "mi" | "mn" | "mo" | "mtext" | "ms" => {
             let text = e.text();
-            if text.is_empty() {
-                return Ok(MathNode::Space(0.0));
-            }
-            // mathvariant="normal" memaksa upright (class Other)
-            let forced_normal = e
+            // mathvariant="normal" memaksa upright (class Other); varian
+            // berpeta Unicode (bold/sans/mono/double-struck) juga upright.
+            let forced_upright = e
                 .attr("mathvariant")
-                .map(|v| v == "normal")
+                .map(|v| v == "normal" || is_charmapped_variant(v))
                 .unwrap_or(false);
             let class = match e.tag.as_str() {
                 "mi" => {
-                    if forced_normal {
+                    if forced_upright {
                         SymbolClass::Other
                     } else {
                         SymbolClass::Letter
                     }
                 }
                 "mn" => SymbolClass::Digit,
-                "mo" => classify(text.chars().next().unwrap_or(' ')),
+                "mo" => classify(text.trim().chars().next().unwrap_or(' ')),
                 _ => SymbolClass::Other,
             };
-            let chars: Vec<char> = text.chars().collect();
-            if chars.len() == 1 {
-                Ok(MathNode::Symbol {
-                    ch: chars[0],
-                    class,
-                })
-            } else {
-                // multi-char: tiap char jadi symbol dengan class sama
-                Ok(MathNode::Row(
-                    chars
-                        .into_iter()
-                        .map(|ch| MathNode::Symbol { ch, class })
-                        .collect(),
-                ))
+            let variant = e.attr("mathvariant");
+            let mut syms: Vec<MathNode> = Vec::new();
+            for ch in text.chars() {
+                // operator tak terlihat (&InvisibleTimes; dll.):
+                // nol-advance, tidak digambar
+                if is_invisible_op(ch) {
+                    continue;
+                }
+                // spasi MathML (&thinsp; &ensp; &NegativeThinSpace;):
+                // jadi node Space eksplisit
+                if let Some(em) = space_em(ch) {
+                    syms.push(MathNode::Space(em));
+                    continue;
+                }
+                let ch = variant
+                    .and_then(|v| map_variant_char(ch, v))
+                    .unwrap_or(ch);
+                syms.push(MathNode::Symbol { ch, class });
+            }
+            match syms.len() {
+                0 => Ok(MathNode::Space(0.0)),
+                1 => Ok(syms.pop().unwrap()),
+                _ => Ok(MathNode::Row(syms)),
             }
         }
         "mfrac" => {
@@ -393,9 +569,17 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
             })
         }
         "mover" | "munder" => {
-            // anak kedua berupa mark accent tunggal -> Over (perilaku lama);
-            // kalau struktur (mrow/argumen script) -> Limits (overset /
+            // mover: anak kedua mark accent tunggal -> Over (mark di
+            // atas); struktur (mrow/argumen script) -> Limits (overset /
             // limits big-op).
+            //
+            // munder (di-layout BENAR-BENAR di bawah):
+            // - mark accent bawah combining (low line, macron below, dsb.)
+            //   -> Over dengan mark combining-bawah; layout menaruhnya di
+            //   bawah base (padangan \underline accent).
+            // - script struktur lain -> Limits dengan base dibungkus
+            //   Font{variant: Math} sebagai marker "selalu di bawah"
+            //   (munder MathML tidak degrade ke samping di text style).
             let kids = e.child_elems();
             if kids.len() < 2 {
                 return Err(MathError::MathMLParse(format!("{} butuh 2 anak", e.tag)));
@@ -403,27 +587,38 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
             let base = elem_to_node(kids[0])?;
             let mark_text = kids[1].text();
             let is_over = e.tag == "mover";
-            if mark_text.chars().count() == 1 && is_accent_mark(&mark_text) {
+            if is_over && mark_text.chars().count() == 1 && is_accent_mark(&mark_text) {
                 let mark = mark_text.chars().next().unwrap_or('^');
-                Ok(MathNode::Over {
+                return Ok(MathNode::Over {
                     base: Box::new(base),
                     mark,
+                });
+            }
+            if !is_over && mark_text.chars().count() == 1 && is_under_mark(&mark_text) {
+                let mark = mark_text.chars().next().unwrap_or('\u{0332}');
+                return Ok(MathNode::Over {
+                    base: Box::new(base),
+                    mark,
+                });
+            }
+            let script = elem_to_node(kids[1])?;
+            if is_over {
+                Ok(MathNode::Limits {
+                    base: Box::new(base),
+                    sub: None,
+                    sup: Some(Box::new(script)),
                 })
             } else {
-                let script = elem_to_node(kids[1])?;
-                if is_over {
-                    Ok(MathNode::Limits {
-                        base: Box::new(base),
-                        sub: None,
-                        sup: Some(Box::new(script)),
-                    })
-                } else {
-                    Ok(MathNode::Limits {
-                        base: Box::new(base),
-                        sub: Some(Box::new(script)),
-                        sup: None,
-                    })
-                }
+                // marker Font{Math}: transparan di layout & converter,
+                // tapi membuat Limits selalu menempatkan script di bawah
+                Ok(MathNode::Limits {
+                    base: Box::new(MathNode::Font {
+                        body: Box::new(base),
+                        variant: crate::node::MathVariant::Math,
+                    }),
+                    sub: Some(Box::new(script)),
+                    sup: None,
+                })
             }
         }
         "munderover" => {
@@ -439,30 +634,43 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
             })
         }
         "mtable" => {
-            // mtable -> Matrix tanpa delimiter; mtr = baris, mtd = cell
-            let mut rows = Vec::new();
-            for tr in e.child_elems() {
-                if tr.tag == "mtr" {
-                    let mut cells = Vec::new();
-                    for td in tr.child_elems() {
-                        let cell = if td.tag == "mtd" {
-                            let mut inner = Vec::new();
-                            for c in td.child_elems() {
-                                inner.push(elem_to_node(c)?);
-                            }
-                            MathNode::Row(inner)
-                        } else {
-                            elem_to_node(td)?
-                        };
-                        cells.push(cell);
-                    }
-                    if !cells.is_empty() {
-                        rows.push(cells);
+            // mtable -> Matrix tanpa delimiter; mtr = baris, mtd = cell.
+            // Toleran terhadap markup rusak: sel mtd kosong, mtd berisi
+            // teks polos, anak mtable tanpa mtr (jadi baris tersendiri),
+            // dan baris bercelah (ragged) ditata ulang oleh layout.
+            let kids = e.child_elems();
+            let has_mtr = kids.iter().any(|k| k.tag == "mtr");
+            let mut rows: Vec<Vec<MathNode>> = Vec::new();
+            if !has_mtr && !kids.is_empty() {
+                // tanpa mtr sama sekali: semua anak jadi sel SATU baris
+                let mut cells = Vec::new();
+                for k in &kids {
+                    cells.push(if k.tag == "mtd" {
+                        mtd_cell(k)?
+                    } else {
+                        elem_to_node(k)?
+                    });
+                }
+                rows.push(cells);
+            } else {
+                for tr in &kids {
+                    if tr.tag == "mtr" {
+                        let mut cells = Vec::new();
+                        for td in tr.child_elems() {
+                            cells.push(if td.tag == "mtd" {
+                                mtd_cell(td)?
+                            } else {
+                                elem_to_node(td)?
+                            });
+                        }
+                        if !cells.is_empty() {
+                            rows.push(cells);
+                        }
+                    } else {
+                        // anak liar di antara mtr: baris satu-sel
+                        rows.push(vec![elem_to_node(tr)?]);
                     }
                 }
-            }
-            if rows.is_empty() {
-                return Err(MathError::MathMLParse("mtable tanpa mtr".into()));
             }
             Ok(MathNode::Matrix {
                 rows,
@@ -557,6 +765,91 @@ fn parse_length_em(s: &str) -> Option<f32> {
     Some(v * mult)
 }
 
+/// scriptlevel MathML ("1", "+2", "0") -> jumlah tingkat pengecilan,
+/// di-clamp 0..=3. Level negatif (memperbesar) tidak didukung -> 0.
+fn parse_scriptlevel(s: &str) -> Option<usize> {
+    let level: i32 = s.trim().parse().ok()?;
+    Some(level.clamp(0, 3) as usize)
+}
+
+/// Petakan semua Symbol dalam subtree ke varian karakter Unicode
+/// (mstyle `mathvariant="monospace"|"double-struck"` — tanpa wrapper
+/// Font karena varian tsb. tidak punya padanan LaTeX/LaTeX-style).
+/// Huruf yang terpetakan dipaksa upright (class Other).
+fn apply_variant_chars(node: &mut MathNode, variant: &str) {
+    match node {
+        MathNode::Symbol { ch, class } => {
+            if let Some(m) = map_variant_char(*ch, variant) {
+                *ch = m;
+                if *class == SymbolClass::Letter {
+                    *class = SymbolClass::Other;
+                }
+            }
+        }
+        MathNode::Row(items) | MathNode::Stack { rows: items } => {
+            for i in items {
+                apply_variant_chars(i, variant);
+            }
+        }
+        MathNode::Matrix { rows, .. } => {
+            for row in rows {
+                for cell in row {
+                    apply_variant_chars(cell, variant);
+                }
+            }
+        }
+        MathNode::Frac { num, den } => {
+            apply_variant_chars(num, variant);
+            apply_variant_chars(den, variant);
+        }
+        MathNode::Sqrt { body } => apply_variant_chars(body, variant),
+        MathNode::Root { body, index } => {
+            apply_variant_chars(body, variant);
+            apply_variant_chars(index, variant);
+        }
+        MathNode::Over { base, .. } => apply_variant_chars(base, variant),
+        MathNode::Sub { base, sub } => {
+            apply_variant_chars(base, variant);
+            apply_variant_chars(sub, variant);
+        }
+        MathNode::Sup { base, sup } => {
+            apply_variant_chars(base, variant);
+            apply_variant_chars(sup, variant);
+        }
+        MathNode::SubSup { base, sub, sup } => {
+            apply_variant_chars(base, variant);
+            apply_variant_chars(sub, variant);
+            apply_variant_chars(sup, variant);
+        }
+        MathNode::Binom { top, bottom } => {
+            apply_variant_chars(top, variant);
+            apply_variant_chars(bottom, variant);
+        }
+        MathNode::Style { body, .. } => apply_variant_chars(body, variant),
+        MathNode::Font { body, .. } => apply_variant_chars(body, variant),
+        MathNode::Limits { base, sub, sup } => {
+            apply_variant_chars(base, variant);
+            if let Some(s) = sub {
+                apply_variant_chars(s, variant);
+            }
+            if let Some(s) = sup {
+                apply_variant_chars(s, variant);
+            }
+        }
+        MathNode::Phantom { body, .. } => apply_variant_chars(body, variant),
+        MathNode::Not { body } => apply_variant_chars(body, variant),
+        MathNode::OverUnder { base, .. } => apply_variant_chars(base, variant),
+        MathNode::Brace { body, label, .. } => {
+            apply_variant_chars(body, variant);
+            if let Some(l) = label {
+                apply_variant_chars(l, variant);
+            }
+        }
+        MathNode::Enclose { body, .. } => apply_variant_chars(body, variant),
+        MathNode::Space(_) => {}
+    }
+}
+
 /// Apakah string adalah mark accent tunggal (untuk mover/munder ->
 /// Over, bukan Limits).
 fn is_accent_mark(s: &str) -> bool {
@@ -564,6 +857,172 @@ fn is_accent_mark(s: &str) -> bool {
         s,
         "^" | "~" | "\u{0304}" | "\u{0307}" | "\u{0308}" | "\u{20D7}" | "\u{203E}"
     )
+}
+
+/// Apakah string adalah mark accent BAWAH tunggal (low line, macron
+/// below, tilde below, dsb.) — `munder` dengan mark ini di-layout
+/// benar-benar di bawah base (accent under), bukan di atas.
+fn is_under_mark(s: &str) -> bool {
+    match s.chars().next() {
+        Some(c) if s.chars().count() == 1 => {
+            let u = c as u32;
+            (0x0316..=0x033F).contains(&u) || (0x20EC..=0x20EF).contains(&u)
+        }
+        _ => false,
+    }
+}
+
+/// Operator tak terlihat MathML (&InvisibleTimes; &InvisibleComma;
+/// &ApplyFunction; &InvisiblePlus;) — nol-advance, dihilangkan saat
+/// parse supaya tidak jadi glyph tofu.
+fn is_invisible_op(ch: char) -> bool {
+    matches!(ch, '\u{2061}'..='\u{2064}')
+}
+
+/// Lebar spasi MathML dalam em untuk karakter spasi Unicode
+/// (&thinsp; &ensp; &emsp; &MediumSpace; ...). U+200B ZERO WIDTH SPACE
+/// = entitas spasi negatif MathML (`&NegativeThinSpace;` dll.) —
+/// di-approximasi negative thinspace (-1/6 em).
+fn space_em(ch: char) -> Option<f32> {
+    let em = match ch {
+        '\u{2002}' => 0.5,    // en space
+        '\u{2003}' => 1.0,    // em space
+        '\u{2004}' => 1.0 / 3.0,
+        '\u{2005}' => 0.25,   // four-per-em / medium
+        '\u{2006}' => 1.0 / 6.0,
+        '\u{2007}' => 0.52,   // figure space ~ lebar digit
+        '\u{2008}' => 1.0 / 6.0,
+        '\u{2009}' => 1.0 / 6.0, // thin space
+        '\u{200A}' => 1.0 / 12.0, // hair space
+        '\u{205F}' => 0.25,   // medium mathematical space
+        '\u{200B}' => -1.0 / 6.0, // negative thin space (konvensi MathML)
+        _ => return None,
+    };
+    Some(em)
+}
+
+/// Apakah `mathvariant` dipetakan via tabel karakter Unicode
+/// Mathematical Alphanumeric (bold/sans/mono/double-struck).
+/// `italic` TIDAK di sini — di-handler seperti huruf LaTeX biasa;
+/// `normal` juga tidak — cukup paksa upright.
+fn is_charmapped_variant(v: &str) -> bool {
+    matches!(
+        v,
+        "bold" | "sans-serif" | "monospace" | "double-struck"
+    )
+}
+
+/// Peta karakter Unicode Mathematical Alphanumeric untuk `mathvariant`
+/// (padangan tabel `\mathbb` yang sudah ada). Karakter tanpa padanan
+/// dalam varian tsb. dibiarkan apa adanya (return None).
+fn map_variant_char(ch: char, variant: &str) -> Option<char> {
+    // indeks huruf Latin: Some((besar?, indeks)) — besar utk 'A'-'Z',
+    // kecil utk 'a'-'z'
+    let latin = |c: char| -> Option<(bool, u32)> {
+        let u = c as u32;
+        if (0x41..=0x5A).contains(&u) {
+            Some((true, u - 0x41))
+        } else if (0x61..=0x7A).contains(&u) {
+            Some((false, u - 0x61))
+        } else {
+            None
+        }
+    };
+    let digit = |c: char| -> Option<u32> {
+        let u = c as u32;
+        (0x30..=0x39).contains(&u).then(|| u - 0x30)
+    };
+    // huruf Yunani besar berurutan Α..Ρ lalu Σ..Ω (slot U+03A2 kosong)
+    let greek_cap_idx = |c: char| -> Option<u32> {
+        let u = c as u32;
+        match u {
+            0x391..=0x3A1 => Some(u - 0x391),
+            0x3A3..=0x3A9 => Some(u - 0x391 - 1),
+            _ => None,
+        }
+    };
+    // huruf Yunani kecil α..ω (termasuk ς di U+03C2) berurutan
+    let greek_small_idx = |c: char| -> Option<u32> {
+        let u = c as u32;
+        (0x3B1..=0x3C9).contains(&u).then(|| u - 0x3B1)
+    };
+    match variant {
+        "bold" => {
+            // 𝐀-𝐳 U+1D400/U+1D41A, 𝟎-𝟗 U+1D7CE, Yunani 𝚨.. U+1D6A8/U+1D6C2
+            if let Some((true, i)) = latin(ch) {
+                char::from_u32(0x1D400 + i)
+            } else if let Some((false, j)) = latin(ch) {
+                char::from_u32(0x1D41A + j)
+            } else if let Some(i) = digit(ch) {
+                char::from_u32(0x1D7CE + i)
+            } else if let Some(i) = greek_cap_idx(ch) {
+                char::from_u32(0x1D6A8 + i)
+            } else if let Some(i) = greek_small_idx(ch) {
+                char::from_u32(0x1D6C2 + i)
+            } else if ch == 'ϑ' {
+                Some('\u{1D6B9}')
+            } else if ch == '∇' {
+                Some('\u{1D6C1}')
+            } else if ch == '∂' {
+                Some('\u{1D6DB}')
+            } else {
+                None
+            }
+        }
+        "sans-serif" => {
+            // 𝖠-𝖹 U+1D5A0, 𝖺-𝗓 U+1D5BA, 𝟢-𝟫 U+1D7E2
+            if let Some((true, i)) = latin(ch) {
+                char::from_u32(0x1D5A0 + i)
+            } else if let Some((false, j)) = latin(ch) {
+                char::from_u32(0x1D5BA + j)
+            } else if let Some(i) = digit(ch) {
+                char::from_u32(0x1D7E2 + i)
+            } else {
+                None
+            }
+        }
+        "monospace" => {
+            // 𝙰-𝚉 U+1D670, 𝚊-𝚣 U+1D68A, 𝟶-𝟿 U+1D7F6
+            if let Some((true, i)) = latin(ch) {
+                char::from_u32(0x1D670 + i)
+            } else if let Some((false, j)) = latin(ch) {
+                char::from_u32(0x1D68A + j)
+            } else if let Some(i) = digit(ch) {
+                char::from_u32(0x1D7F6 + i)
+            } else {
+                None
+            }
+        }
+        "double-struck" => {
+            // C H N P Q R Z pakai letterlike khusus (ℂℍℕℙℚℝℤ);
+            // huruf besar lain blok U+1D538 (slot letterlike dilompati),
+            // kecil U+1D552 berurutan, digit U+1D7D8.
+            const CAPS: &str = "𝔸𝔹𝕀𝕁𝕂𝕆𝕊𝕋𝕌𝕍𝕎𝕏𝕐";
+            const CAP_ORDER: &str = "ABIJKOSTUVWXY";
+            if let Some((true, _)) = latin(ch) {
+                match ch {
+                    'C' => Some('ℂ'),
+                    'H' => Some('ℍ'),
+                    'N' => Some('ℕ'),
+                    'P' => Some('ℙ'),
+                    'Q' => Some('ℚ'),
+                    'R' => Some('ℝ'),
+                    'Z' => Some('ℤ'),
+                    other => {
+                        let pos = CAP_ORDER.chars().position(|c| c == other)?;
+                        CAPS.chars().nth(pos)
+                    }
+                }
+            } else if let Some((false, j)) = latin(ch) {
+                char::from_u32(0x1D552 + j)
+            } else if let Some(i) = digit(ch) {
+                char::from_u32(0x1D7D8 + i)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 /// mathvariant -> MathVariant (yang dikenali; lainnya diabaikan).
@@ -585,7 +1044,9 @@ fn mathvariant_name(v: crate::node::MathVariant) -> &'static str {
         Bold => "bold",
         Italic => "italic",
         Sans => "sans-serif",
-        Math => "normal",
+        // Math (marker munder) & Script (scriptlevel) tidak pernah
+        // sampai sini — node_to_mathml mengeluarkannya transparan
+        Math | Script => "normal",
     }
 }
 
@@ -723,14 +1184,21 @@ fn node_to_mathml(node: &MathNode, out: &mut String) {
             node_to_mathml(body, out);
             out.push_str("</mstyle>");
         }
-        MathNode::Font { body, variant } => {
-            out.push_str(&format!(
-                "<mstyle mathvariant=\"{}\">",
-                mathvariant_name(*variant)
-            ));
-            node_to_mathml(body, out);
-            out.push_str("</mstyle>");
-        }
+        MathNode::Font { body, variant } => match variant {
+            // marker transparan (munder) & scriptlevel: tanpa wrapper —
+            // tidak ada mathvariant MathML yang setara
+            crate::node::MathVariant::Math | crate::node::MathVariant::Script => {
+                node_to_mathml(body, out)
+            }
+            _ => {
+                out.push_str(&format!(
+                    "<mstyle mathvariant=\"{}\">",
+                    mathvariant_name(*variant)
+                ));
+                node_to_mathml(body, out);
+                out.push_str("</mstyle>");
+            }
+        },
         MathNode::Limits { base, sub, sup } => match (sub, sup) {
             (Some(s), Some(p)) => {
                 out.push_str("<munderover>");
@@ -811,6 +1279,9 @@ fn node_to_mathml(node: &MathNode, out: &mut String) {
             let nota = match kind {
                 EncloseKind::Box => "box",
                 EncloseKind::BoxNotch => "box-notch",
+                EncloseKind::Rounded => "rounded",
+                EncloseKind::Longdiv => "longdiv",
+                EncloseKind::Actuarial => "actuarial",
             };
             out.push_str(&format!("<menclose notation=\"{nota}\">"));
             node_to_mathml(body, out);
@@ -931,9 +1402,22 @@ fn accent_command(mark: char) -> &'static str {
 /// Nama operator Limits yang dikenal (lim, max, ...) -> perintah.
 const LIMIT_WORDS: &[&str] = &["lim", "limsup", "liminf", "max", "min", "sup", "inf"];
 
-/// Deteksi base Limits berupa kata operator (Row huruf Other).
+/// Buka wrapper transparan Font{variant: Math} (marker munder) —
+/// mengembalikan isi di dalamnya, atau node itu sendiri.
+fn unwrap_marker(node: &MathNode) -> &MathNode {
+    match node {
+        MathNode::Font {
+            variant: crate::node::MathVariant::Math,
+            body,
+        } => body,
+        _ => node,
+    }
+}
+
+/// Deteksi base Limits berupa kata operator (Row huruf Other);
+/// melihat menembus marker transparan munder.
 fn limits_word(base: &MathNode) -> Option<&'static str> {
-    let items = match base {
+    let items = match unwrap_marker(base) {
         MathNode::Row(items) => items,
         _ => return None,
     };
@@ -951,8 +1435,13 @@ fn limits_word(base: &MathNode) -> Option<&'static str> {
 }
 
 /// Argumen script/opsional: Symbol -> tanpa kurung, lainnya -> {...}.
+/// Wrapper transparan (Font Math/Script) tidak menambah kurung.
 fn arg_str(node: &MathNode) -> String {
     match node {
+        MathNode::Font {
+            variant: crate::node::MathVariant::Math | crate::node::MathVariant::Script,
+            body,
+        } => arg_str(body),
         MathNode::Symbol { ch, .. } => symbol_to_latex(*ch),
         MathNode::Row(items) if items.is_empty() => "{}".to_string(),
         other => format!("{{{}}}", node_to_latex(other)),
@@ -1079,14 +1568,15 @@ fn node_to_latex(node: &MathNode) -> String {
         }
         MathNode::Font { body, variant } => {
             use crate::node::MathVariant::*;
-            let cmd = match variant {
-                Normal => "mathrm",
-                Bold => "mathbf",
-                Italic => "mathit",
-                Sans => "mathsf",
-                Math => "mathrm",
-            };
-            cmd_with_arg(cmd, body)
+            match variant {
+                // marker transparan (munder) & scriptlevel: tanpa
+                // perintah font — tidak ada padanan LaTeX langsung
+                Math | Script => node_to_latex(body),
+                Normal => cmd_with_arg("mathrm", body),
+                Bold => cmd_with_arg("mathbf", body),
+                Italic => cmd_with_arg("mathit", body),
+                Sans => cmd_with_arg("mathsf", body),
+            }
         }
         MathNode::Not { body } => cmd_with_arg("not", body),
         MathNode::OverUnder { base, over } => {
@@ -1603,5 +2093,464 @@ mod tests {
         let ml = latex_to_mathml(r"\begin{align} x &= 1 \\ y &= 2 \end{align}").unwrap();
         assert!(ml.contains("<mtable>"), "ml = {ml}");
         assert_eq!(ml.matches("<mtr>").count(), 2, "2 baris align");
+    }
+
+    // ------------------------------------------------------------------
+    // munder nyata (script benar-benar di bawah) — v1.0.4
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn munder_structural_script_marks_always_below() {
+        // script struktur -> Limits dengan base dibungkus marker
+        // transparan Font{variant: Math} = "script selalu di bawah"
+        let n = parse("<math><munder><mi>x</mi><mi>i</mi></munder></math>").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Limits { base, sub, sup } => {
+                    assert!(
+                        matches!(
+                            &**base,
+                            MathNode::Font { variant: crate::node::MathVariant::Math, .. }
+                        ),
+                        "base harus dibungkus marker Font{{Math}}"
+                    );
+                    assert!(sub.is_some(), "munder = script di bawah");
+                    assert!(sup.is_none());
+                }
+                other => panic!("harus Limits, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // base big-op juga tetap Limits (perilaku lama terjaga)
+        let n2 = parse("<math><munder><mo>∑</mo><mi>i</mi></munder></math>").unwrap();
+        match n2 {
+            MathNode::Row(items) => {
+                assert!(matches!(&items[0], MathNode::Limits { .. }));
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn munder_accent_below_mark_is_real_under() {
+        // mark accent bawah (low line U+0332) -> Over dengan mark
+        // combining-bawah; layout menaruhnya di bawah base
+        let n = parse("<math><munder><mi>x</mi><mo>\u{0332}</mo></munder></math>").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Over { mark, .. } => assert_eq!(*mark, '\u{0332}'),
+                other => panic!("harus Over, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn munder_marker_transparent_in_latex_converter() {
+        // marker Font{Math} tidak bocor ke LaTeX: script biasa
+        let tex = mathml_to_latex("<math><munder><mi>x</mi><mi>i</mi></munder></math>").unwrap();
+        assert_eq!(tex, "x_i", "tex = {tex}");
+        // kata operator dikenali menembus marker
+        let tex2 = mathml_to_latex(
+            "<math><munder><mrow><mtext>l</mtext><mtext>i</mtext><mtext>m</mtext></mrow>\
+             <mrow><mi>x</mi></mrow></munder></math>",
+        )
+        .unwrap();
+        assert_eq!(tex2, r"\lim_{x}", "tex2 = {tex2}");
+    }
+
+    // ------------------------------------------------------------------
+    // mathvariant: peta Unicode Mathematical Alphanumeric — v1.0.4
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn mathvariant_bold_unicode_mapping() {
+        let n = parse("<math><mi mathvariant=\"bold\">v</mi></math>").unwrap();
+        match n {
+            MathNode::Row(items) => assert_eq!(
+                items[0],
+                MathNode::Symbol {
+                    ch: '𝐯',
+                    class: SymbolClass::Other
+                }
+            ),
+            _ => panic!("harus Row"),
+        }
+        // digit & Yunani
+        let n2 = parse("<math><mn mathvariant=\"bold\">1</mn></math>").unwrap();
+        match n2 {
+            MathNode::Row(items) => assert_eq!(
+                items[0],
+                MathNode::Symbol {
+                    ch: '𝟏',
+                    class: SymbolClass::Digit
+                }
+            ),
+            _ => panic!("harus Row"),
+        }
+        let n3 = parse("<math><mi mathvariant=\"bold\">α</mi></math>").unwrap();
+        match n3 {
+            MathNode::Row(items) => assert_eq!(
+                items[0],
+                MathNode::Symbol {
+                    ch: '𝛂',
+                    class: SymbolClass::Other
+                }
+            ),
+            _ => panic!("harus Row"),
+        }
+        // huruf besar A -> 𝐀
+        let n4 = parse("<math><mi mathvariant=\"bold\">A</mi></math>").unwrap();
+        match n4 {
+            MathNode::Row(items) => assert_eq!(
+                items[0],
+                MathNode::Symbol {
+                    ch: '𝐀',
+                    class: SymbolClass::Other
+                }
+            ),
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mathvariant_sans_mono_doublestruck_mapping() {
+        let cases = [
+            ("sans-serif", "A", '𝖠'),
+            ("sans-serif", "z", '𝗓'),
+            ("monospace", "M", '𝙼'),
+            ("monospace", "7", '𝟽'),
+            ("double-struck", "R", 'ℝ'),
+            ("double-struck", "Q", 'ℚ'),
+            ("double-struck", "x", '𝕩'),
+            ("double-struck", "5", '𝟝'),
+        ];
+        for (variant, src, want) in cases {
+            let ml = format!("<math><mi mathvariant=\"{variant}\">{src}</mi></math>");
+            let n = parse(&ml).unwrap();
+            match n {
+                MathNode::Row(items) => assert_eq!(
+                    items[0],
+                    MathNode::Symbol {
+                        ch: want,
+                        class: SymbolClass::Other
+                    },
+                    "{variant} {src}"
+                ),
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn mathvariant_italic_keeps_latex_style() {
+        // italic: seperti huruf LaTeX — tetap Letter (italic di layout)
+        let n = parse("<math><mi mathvariant=\"italic\">x</mi></math>").unwrap();
+        match n {
+            MathNode::Row(items) => assert_eq!(
+                items[0],
+                MathNode::Symbol {
+                    ch: 'x',
+                    class: SymbolClass::Letter
+                }
+            ),
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mstyle_mathvariant_monospace_maps_chars_recursively() {
+        // monospace/double-struck di mstyle: peta karakter tanpa wrapper
+        let n = parse(
+            "<math><mstyle mathvariant=\"monospace\"><mi>x</mi><mn>5</mn></mstyle></math>",
+        )
+        .unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => {
+                    assert_eq!(inner.len(), 2);
+                    assert!(
+                        matches!(inner[0], MathNode::Symbol { ch: '𝚡', class: SymbolClass::Other })
+                    );
+                    assert!(
+                        matches!(inner[1], MathNode::Symbol { ch: '𝟻', class: SymbolClass::Digit })
+                    );
+                }
+                other => panic!("harus Row, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mstyle_scriptlevel_shrinks_content() {
+        let n = parse("<math><mstyle scriptlevel=\"1\"><mi>x</mi></mstyle></math>").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Font { variant, body } => {
+                    assert_eq!(*variant, crate::node::MathVariant::Script);
+                    assert!(matches!(&**body, MathNode::Symbol { ch: 'x', .. }));
+                }
+                other => panic!("harus Font{{Script}}, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // level 2 = dua wrapper (0.7 * 0.7 di layout)
+        let n2 = parse("<math><mstyle scriptlevel=\"2\"><mi>x</mi></mstyle></math>").unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Font { body, .. } => assert!(matches!(
+                    &**body,
+                    MathNode::Font { variant: crate::node::MathVariant::Script, .. }
+                )),
+                other => panic!("harus Font bersarang, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // level 0 / negatif: tanpa wrapper
+        let n3 = parse("<math><mstyle scriptlevel=\"0\"><mi>x</mi></mstyle></math>").unwrap();
+        match n3 {
+            MathNode::Row(items) => {
+                assert!(matches!(&items[0], MathNode::Symbol { ch: 'x', .. }))
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Tabel entitas MathML — v1.0.4
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn entities_greek_and_operators() {
+        let n = parse("<math><mi>&alpha;</mi><mo>&sum;</mo><mo>&le;</mo></math>").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Symbol { ch: 'α', .. }));
+                assert!(matches!(items[1], MathNode::Symbol { ch: '∑', .. }));
+                assert!(matches!(items[2], MathNode::Symbol { ch: '≤', .. }));
+            }
+            _ => panic!("harus Row"),
+        }
+        let n2 = parse("<math><mi>&Omega;</mi><mo>&vartheta;</mo></math>").unwrap();
+        match n2 {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Symbol { ch: 'Ω', .. }));
+                assert!(matches!(items[1], MathNode::Symbol { ch: 'ϑ', .. }));
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn entities_spaces() {
+        let n = parse("<math><mi>a</mi><mo>&thinsp;</mo><mi>b</mi></math>").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[1], MathNode::Space(w) if (w - 1.0 / 6.0).abs() < 1e-4))
+            }
+            _ => panic!("harus Row"),
+        }
+        let n2 = parse("<math><mo>&ensp;</mo></math>").unwrap();
+        match n2 {
+            MathNode::Row(items) => assert!(matches!(items[0], MathNode::Space(w) if (w - 0.5).abs() < 1e-4)),
+            _ => panic!("harus Row"),
+        }
+        // spasi negatif
+        let n3 = parse("<math><mo>&NegativeThickSpace;</mo></math>").unwrap();
+        match n3 {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Space(w) if w < 0.0))
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn entities_invisible_operators() {
+        // InvisibleTimes: hilang, tak menggambar apa pun
+        let n = parse("<math><mi>a</mi><mo>&InvisibleTimes;</mo><mi>b</mi></math>").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Symbol { ch: 'a', .. }));
+                assert!(matches!(items[1], MathNode::Space(0.0)));
+                assert!(matches!(items[2], MathNode::Symbol { ch: 'b', .. }));
+            }
+            _ => panic!("harus Row"),
+        }
+        // ApplyFunction / InvisibleComma -> nol
+        let n2 = parse("<math><mo>&ApplyFunction;</mo></math>").unwrap();
+        match n2 {
+            MathNode::Row(items) => assert!(matches!(items[0], MathNode::Space(0.0))),
+            _ => panic!("harus Row"),
+        }
+        let n3 = parse("<math><mo>&InvisibleComma;</mo></math>").unwrap();
+        match n3 {
+            MathNode::Row(items) => assert!(matches!(items[0], MathNode::Space(0.0))),
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn entities_long_names_scan_window() {
+        // nama 24-char butuh jendela scan > 24 (dulu macet di 12)
+        let n = parse("<math><mo>&negative_very_thin_space;</mo></math>").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Space(w) if w < 0.0))
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // menclose: notasi tambahan — v1.0.4
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn menclose_longdiv_actuarial_rounded() {
+        let cases = [
+            ("longdiv", crate::node::EncloseKind::Longdiv),
+            ("actuarial", crate::node::EncloseKind::Actuarial),
+            ("rounded", crate::node::EncloseKind::Rounded),
+        ];
+        for (nota, kind) in cases {
+            let ml = format!("<math><menclose notation=\"{nota}\"><mi>x</mi></menclose></math>");
+            let n = parse(&ml).unwrap();
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Enclose { kind: k, .. } => assert_eq!(*k, kind, "{nota}"),
+                    other => panic!("harus Enclose, dapat {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+        // notasi tak dikenal -> fallback box
+        let n = parse("<math><menclose notation=\"circle\"><mi>x</mi></menclose></math>").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Enclose { kind, .. } => {
+                    assert_eq!(*kind, crate::node::EncloseKind::Box)
+                }
+                other => panic!("harus Enclose, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // round-trip MathML <-> node
+        let ml = latex_to_mathml(r"\boxed{x}").unwrap_or_default();
+        if ml.contains("menclose") {
+            assert!(parse(&ml).is_ok());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Toleransi markup rusak — v1.0.4
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn tolerant_mtable_ragged_rows() {
+        let n = parse(
+            "<math><mtable><mtr><mtd><mi>a</mi></mtd></mtr>\
+             <mtr><mtd><mi>b</mi></mtd><mtd><mi>c</mi></mtd></mtr></mtable></math>",
+        )
+        .unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Matrix { rows, .. } => {
+                    assert_eq!(rows.len(), 2);
+                    assert_eq!(rows[0].len(), 1, "baris pertama bercelah");
+                    assert_eq!(rows[1].len(), 2);
+                }
+                other => panic!("harus Matrix, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn tolerant_mtable_bare_children_and_mtd_text() {
+        // tanpa mtr: semua anak jadi sel satu baris
+        let n = parse("<math><mtable><mi>a</mi><mi>b</mi></mtable></math>").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Matrix { rows, .. } => {
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0].len(), 2);
+                }
+                other => panic!("harus Matrix, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // mtd berisi teks polos + sel kosong
+        let n2 = parse(
+            "<math><mtable><mtr><mtd>abc</mtd><mtd></mtd></mtr></mtable></math>",
+        )
+        .unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Matrix { rows, .. } => {
+                    assert_eq!(rows.len(), 1);
+                    assert!(matches!(&rows[0][0], MathNode::Row(c) if c.len() == 3));
+                    assert!(matches!(&rows[0][1], MathNode::Row(c) if c.is_empty()));
+                }
+                other => panic!("harus Matrix, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn tolerant_bare_text_in_math() {
+        // teks polos tanpa tag: klasifikasi per char
+        let n = parse("<math>x+1</math>").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Symbol { ch: 'x', class: SymbolClass::Letter }));
+                assert!(matches!(items[1], MathNode::Symbol { ch: '+', class: SymbolClass::Operator }));
+                assert!(matches!(items[2], MathNode::Symbol { ch: '1', class: SymbolClass::Digit }));
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn tolerant_whitespace_text_nodes() {
+        let n = parse(
+            "<math>\n  <mi>a</mi>\n\n  <mo>+</mo>\t<mi>b</mi>\n</math>",
+        )
+        .unwrap();
+        match n {
+            MathNode::Row(items) => assert_eq!(items.len(), 3, "node teks spasi dibuang"),
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn tolerant_doctype_with_internal_subset() {
+        let src = "<!DOCTYPE math [<!ENTITY alpha \"&#945;\">]><math><mi>a</mi></math>";
+        let n = parse(src).unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Symbol { ch: 'a', .. }))
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn tolerant_nested_mrows() {
+        let n = parse(
+            "<math><mrow><mrow><mi>a</mi><mo>+</mo></mrow><mi>b</mi></mrow></math>",
+        )
+        .unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => {
+                    assert_eq!(inner.len(), 2, "nested mrow + mi b");
+                }
+                other => panic!("harus Row, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
     }
 }

@@ -47,6 +47,19 @@ impl Quality {
             Quality::Ultra => "ultra",
         }
     }
+
+    /// Preset encoder x264 sesuai profil kualitas (trade-off
+    /// cepat vs kompresi): Low -> `veryfast` (draft), Medium & High ->
+    /// `medium` (seimbang), Ultra -> `slow` (kompresi terbaik).
+    /// Bisa ditimpa lewat [`VideoWriter::preset`].
+    pub fn preset(self) -> &'static str {
+        match self {
+            Quality::Low => "veryfast",
+            Quality::Medium => "medium",
+            Quality::High => "medium",
+            Quality::Ultra => "slow",
+        }
+    }
 }
 
 impl Default for Quality {
@@ -87,6 +100,23 @@ impl Container {
     }
 }
 
+/// Petakan ekstensi file output -> [`Container`] (case-insensitive):
+/// `mp4` -> Mp4, `webm` -> WebM, `gif` -> Gif, `png` -> PngSeq
+/// (jalur video). Ekstensi lain / tanpa ekstensi -> default Mp4.
+pub fn container_from_path(path: &Path) -> Container {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("mp4") => Container::Mp4,
+        Some("webm") => Container::WebM,
+        Some("gif") => Container::Gif,
+        Some("png") => Container::PngSeq,
+        _ => Container::Mp4,
+    }
+}
+
 impl Default for Container {
     fn default() -> Self {
         Container::Mp4
@@ -102,14 +132,18 @@ pub struct RenderConfig {
     pub height: u32,
     /// Frame per detik.
     pub fps: u32,
-    /// Profil kualitas (CRF).
+    /// Profil kualitas (CRF + preset).
     pub quality: Quality,
     /// Container output.
     pub container: Container,
+    /// Ukuran GOP / interval keyframe (`-g`). `0` = biarkan default
+    /// encoder. Default 250 (10 detik @ 30fps — default x264).
+    pub gop_size: u32,
 }
 
 impl Default for RenderConfig {
-    /// 1920x1080 @ 30fps, High (CRF 18), MP4 — padanan `-qh`.
+    /// 1920x1080 @ 30fps, High (CRF 18, preset medium), MP4, GOP 250 —
+    /// padanan `-qh`.
     fn default() -> Self {
         Self {
             width: 1920,
@@ -117,6 +151,7 @@ impl Default for RenderConfig {
             fps: 30,
             quality: Quality::High,
             container: Container::Mp4,
+            gop_size: 250,
         }
     }
 }
@@ -185,12 +220,13 @@ impl Default for VideoWriter {
 pub type FrameCallback = Box<dyn FnMut(u32) -> bool>;
 
 impl VideoWriter {
-    /// Buat writer dari [`RenderConfig`] — fps & CRF diambil dari
-    /// config (quality), field lain default.
+    /// Buat writer dari [`RenderConfig`] — fps, CRF, dan preset diambil
+    /// dari config (quality), field lain default.
     pub fn with_config(config: RenderConfig) -> Self {
         Self {
             fps: config.fps,
             crf: config.quality.crf(),
+            preset: config.quality.preset().to_string(),
             config,
             ..Default::default()
         }
@@ -237,8 +273,11 @@ impl VideoWriter {
         }
     }
 
+    /// Argumen encoder H.264/libx264. fps output dikontrol di sisi input
+    /// (`-framerate` pada demuxer image2) sehingga tidak perlu `-vf fps=`
+    /// — semua container menerima fps yang sama tanpa mismatch.
     fn mp4_args(&self) -> Vec<String> {
-        vec![
+        let mut args = vec![
             "-c:v".into(),
             "libx264".into(),
             "-crf".into(),
@@ -247,13 +286,17 @@ impl VideoWriter {
             self.preset.clone(),
             "-pix_fmt".into(),
             "yuv420p".into(),
-            "-movflags".into(),
-            "+faststart".into(),
-        ]
+        ];
+        if self.config.gop_size > 0 {
+            args.extend(["-g".into(), self.config.gop_size.to_string()]);
+        }
+        args.extend(["-movflags".into(), "+faststart".into()]);
+        args
     }
 
+    /// Argumen encoder VP9/libvpx-vp9 untuk WebM (mode CRF butuh `-b:v 0`).
     fn vp9_args(&self) -> Vec<String> {
-        vec![
+        let mut args = vec![
             "-c:v".into(),
             "libvpx-vp9".into(),
             "-crf".into(),
@@ -263,7 +306,11 @@ impl VideoWriter {
             "0".into(),
             "-pix_fmt".into(),
             "yuv420p".into(),
-        ]
+        ];
+        if self.config.gop_size > 0 {
+            args.extend(["-g".into(), self.config.gop_size.to_string()]);
+        }
+        args
     }
 
     /// Jalur PNG sequence — **tanpa ffmpeg**: tulis
@@ -563,6 +610,78 @@ mod tests {
     }
 
     #[test]
+    fn quality_preset_mapping() {
+        assert_eq!(Quality::Low.preset(), "veryfast");
+        assert_eq!(Quality::Medium.preset(), "medium");
+        assert_eq!(Quality::High.preset(), "medium");
+        assert_eq!(Quality::Ultra.preset(), "slow");
+        // with_config mengambil preset dari quality
+        let w = VideoWriter::with_config(RenderConfig {
+            quality: Quality::Ultra,
+            ..Default::default()
+        });
+        assert_eq!(w.preset, "slow");
+        // preset masih bisa ditimpa manual setelah with_config
+        let mut w2 = VideoWriter::with_config(RenderConfig::default());
+        w2.preset = "ultrafast".to_string();
+        assert_eq!(w2.preset, "ultrafast");
+    }
+
+    #[test]
+    fn gop_size_plumbed_into_codec_args() {
+        // default GOP 250 (default x264)
+        assert_eq!(RenderConfig::default().gop_size, 250);
+        let w = VideoWriter::with_config(RenderConfig {
+            container: Container::Mp4,
+            ..Default::default()
+        });
+        let args = w.mp4_args();
+        let gi = args.iter().position(|a| a == "-g").expect("-g ada di args MP4");
+        assert_eq!(args[gi + 1], "250");
+        // WebM VP9 juga menerima -g
+        let wv = VideoWriter::with_config(RenderConfig {
+            container: Container::WebM,
+            gop_size: 125,
+            ..Default::default()
+        });
+        let va = wv.vp9_args();
+        let vi = va.iter().position(|a| a == "-g").expect("-g ada di args VP9");
+        assert_eq!(va[vi + 1], "125");
+        // gop 0 = biarkan default encoder -> tanpa -g
+        let w0 = VideoWriter::with_config(RenderConfig {
+            container: Container::Mp4,
+            gop_size: 0,
+            ..Default::default()
+        });
+        assert!(!w0.mp4_args().iter().any(|a| a == "-g"));
+        assert!(!w0.vp9_args().iter().any(|a| a == "-g"));
+        // preset & pix_fmt tetap di args MP4
+        assert!(args.contains(&"yuv420p".to_string()));
+        assert!(args.windows(2).any(|p| p[0] == "-preset" && p[1] == "medium"));
+    }
+
+    #[test]
+    fn container_from_path_maps_extensions() {
+        assert_eq!(container_from_path(Path::new("out.mp4")), Container::Mp4);
+        assert_eq!(container_from_path(Path::new("out.webm")), Container::WebM);
+        assert_eq!(container_from_path(Path::new("out.gif")), Container::Gif);
+        assert_eq!(container_from_path(Path::new("frames.png")), Container::PngSeq);
+        // case-insensitive
+        assert_eq!(container_from_path(Path::new("MOVIE.MP4")), Container::Mp4);
+        assert_eq!(container_from_path(Path::new("anim.GIF")), Container::Gif);
+        // ekstensi tak dikenal / tanpa ekstensi -> default Mp4
+        assert_eq!(container_from_path(Path::new("out.avi")), Container::Mp4);
+        assert_eq!(container_from_path(Path::new("out.mkv")), Container::Mp4);
+        assert_eq!(container_from_path(Path::new("noext")), Container::Mp4);
+        assert_eq!(container_from_path(Path::new("dir.d/out")), Container::Mp4);
+        // ekstensi dan container saling cocok
+        for c in [Container::Mp4, Container::WebM, Container::Gif] {
+            let name = format!("x.{}", c.extension());
+            assert_eq!(container_from_path(Path::new(&name)), c);
+        }
+    }
+
+    #[test]
     fn probe_ffmpeg_does_not_panic() {
         // di sandbox ini ffmpeg ada -> Some("7.1.6-..."); di sistem
         // tanpa ffmpeg -> None. Keduanya valid, tidak boleh panic.
@@ -583,6 +702,7 @@ mod tests {
             fps: 5,
             quality: Quality::Medium,
             container: Container::PngSeq,
+            ..Default::default()
         });
         w.ffmpeg_bin = "ffmpeg-pasti-tidak-ada-xyz".to_string();
         let out = std::env::temp_dir().join(format!(
@@ -697,6 +817,7 @@ mod tests {
             fps: 10,
             quality: Quality::Ultra,
             container: Container::Mp4,
+            ..Default::default()
         });
         let out = std::env::temp_dir().join(format!("remanim_test_cfg_{}.mp4", std::process::id()));
         let _ = std::fs::remove_file(&out);
@@ -706,6 +827,30 @@ mod tests {
         assert!(saved.exists());
         assert!(std::fs::metadata(&saved).unwrap().len() > 1000);
         // magic ftyp MP4
+        let bytes = std::fs::read(&saved).unwrap();
+        assert_eq!(&bytes[4..8], b"ftyp", "harus container MP4");
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn encode_mp4_with_gop_size() {
+        if probe_ffmpeg().is_none() {
+            eprintln!("ffmpeg tidak tersedia, test dilewati");
+            return;
+        }
+        let w = VideoWriter::with_config(RenderConfig {
+            width: 320,
+            height: 180,
+            fps: 10,
+            quality: Quality::High,
+            container: Container::Mp4,
+            gop_size: 5,
+        });
+        let out = std::env::temp_dir().join(format!("remanim_test_gop_{}.mp4", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        let saved = w
+            .encode_with_callback(&frames(), &out, None)
+            .expect("encode MP4 dengan GOP gagal");
         let bytes = std::fs::read(&saved).unwrap();
         assert_eq!(&bytes[4..8], b"ftyp", "harus container MP4");
         let _ = std::fs::remove_file(&out);
@@ -744,6 +889,7 @@ mod tests {
             fps: 10,
             quality: Quality::Medium,
             container: Container::WebM,
+            ..Default::default()
         });
         let out = std::env::temp_dir().join(format!("remanim_test_{}.webm", std::process::id()));
         let _ = std::fs::remove_file(&out);
@@ -769,6 +915,7 @@ mod tests {
             fps: 5,
             quality: Quality::High,
             container: Container::Gif,
+            ..Default::default()
         });
         let out = std::env::temp_dir().join(format!("remanim_test_{}.gif", std::process::id()));
         let _ = std::fs::remove_file(&out);

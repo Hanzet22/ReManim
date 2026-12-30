@@ -32,7 +32,7 @@ pub enum LayoutElem {
 }
 
 /// Hasil layout lengkap.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Layout {
     pub elems: Vec<LayoutElem>,
     /// Lebar total (em).
@@ -53,8 +53,11 @@ impl Layout {
     }
 }
 
-/// Padding em untuk spacing operator/relasi.
+/// Padding em untuk spacing operator/relasi (display style).
 const OP_SPACE: f32 = 0.22;
+/// Faktor spacing operator pada text/script style — `displaystyle="false"`
+/// membuat jarak operator sedikit lebih rapat (padangan TeX \textstyle).
+const OP_SPACE_TEXT: f32 = 0.165;
 /// Ukuran script (sub/sup) relatif ke ukuran dasar.
 const SCRIPT_SCALE: f32 = 0.7;
 
@@ -94,6 +97,16 @@ impl Ctx {
     /// Set display style eksplisit (untuk node [`MathNode::Style`]).
     fn with_display(self, display: bool) -> Self {
         Self { display, ..self }
+    }
+
+    /// Jarak spasi operator/relasi dalam em — lebih rapat saat
+    /// text/script style (`displaystyle="false"` MathML / `\textstyle`).
+    fn op_space(self) -> f32 {
+        if self.display {
+            OP_SPACE
+        } else {
+            OP_SPACE_TEXT
+        }
     }
 }
 
@@ -138,7 +151,7 @@ fn lay(
                 let cur_class = child.class_first();
                 if !first {
                     if needs_space(prev_class, cur_class) {
-                        cursor += OP_SPACE * size;
+                        cursor += ctx.op_space() * size;
                     }
                 }
                 let (w, a, d) = lay(child, font, size, ctx, out, cursor, y);
@@ -364,7 +377,9 @@ fn lay(
             if is_combining(*mark) {
                 // combining glyph (macron/dot/arrow dsb) dirancang
                 // menggantung di atas baseline: taruh di center base
-                // dengan ukuran penuh.
+                // dengan ukuran penuh. Mark *bawah* (munder accent —
+                // U+0332 low line dll) menggantung di bawah baseline:
+                // asimetris, memperpanjang descent bukan ascent.
                 let mark_x = x + base_l.width * 0.5;
                 out.push(LayoutElem::Glyph {
                     ch: *mark,
@@ -373,7 +388,19 @@ fn lay(
                     size,
                     italic: false,
                 });
-                (base_l.width, base_l.ascent + 0.12 * size, base_l.descent)
+                if is_combining_below(*mark) {
+                    (
+                        base_l.width,
+                        base_l.ascent,
+                        base_l.descent + 0.12 * size,
+                    )
+                } else {
+                    (
+                        base_l.width,
+                        base_l.ascent + 0.12 * size,
+                        base_l.descent,
+                    )
+                }
             } else {
                 // ASCII accent ('^', '~', '_'): glyph kecil di atas base
                 let msize = size * 0.7;
@@ -505,9 +532,18 @@ fn lay(
             // \displaystyle / \textstyle: ubah konteks untuk sisanya
             lay(body, font, size, ctx.with_display(*display), out, x, y)
         }
-        MathNode::Font { body, variant } => {
-            lay(body, font, size, ctx.with_variant(*variant), out, x, y)
-        }
+        MathNode::Font { body, variant } => match variant {
+            // Math = marker transparan parser MathML (munder): konteks
+            // dan ukuran tidak berubah sama sekali.
+            crate::node::MathVariant::Math => {
+                lay(body, font, size, ctx, out, x, y)
+            }
+            // Script (mstyle scriptlevel>0): konten digambar 30% kecil.
+            crate::node::MathVariant::Script => {
+                lay(body, font, size * SCRIPT_SCALE, ctx, out, x, y)
+            }
+            _ => lay(body, font, size, ctx.with_variant(*variant), out, x, y),
+        },
         MathNode::Phantom { body, horizontal } => {
             // ukur konten tapi JANGAN menggambar apa pun
             let l = sub_layout(body, font, size, ctx);
@@ -560,13 +596,27 @@ fn lay(
         }
         MathNode::Limits { base, sub, sup } => {
             // \lim / \sum / \overset: limits di bawah/atas saat display
-            // style, di samping saat inline (degrade ke msub/msup)
+            // style, di samping saat inline (degrade ke msub/msup).
+            // Pengecualian: `<munder>` MathML — parser membungkus base
+            // dengan Font{variant: Math} sebagai marker transparan, dan
+            // munder menurut spesifikasi MathML SELALU menempatkan
+            // script di bawah base, apa pun display style-nya.
+            let munder_marker = matches!(
+                &**base,
+                MathNode::Font {
+                    variant: crate::node::MathVariant::Math,
+                    ..
+                }
+            );
             let base_l = sub_layout(base, font, size, ctx);
             append_layout(out, &base_l, x, y);
             let csize = size * SCRIPT_SCALE;
             let sctx = ctx.script();
             match (sub, sup) {
-                (sub, sup) if ctx.display && (sub.is_some() || sup.is_some()) => {
+                (sub, sup)
+                    if (ctx.display || munder_marker)
+                        && (sub.is_some() || sup.is_some()) =>
+                {
                     let mut ascent = base_l.ascent;
                     let mut descent = base_l.descent;
                     let mut w = base_l.width;
@@ -725,6 +775,36 @@ fn lay(
                         (x0, y0),
                     ]
                 }
+                crate::node::EncloseKind::Rounded => {
+                    // kotak sudut membulat — polyline tak bisa melengkung,
+                    // approximasi kotak bersudut terpotong (chamfer).
+                    let cut = 0.16 * size;
+                    vec![
+                        (x0 + cut, y0),
+                        (x1 - cut, y0),
+                        (x1, y0 + cut),
+                        (x1, y1 - cut),
+                        (x1 - cut, y1),
+                        (x0 + cut, y1),
+                        (x0, y1 - cut),
+                        (x0, y0 + cut),
+                        (x0 + cut, y0),
+                    ]
+                }
+                crate::node::EncloseKind::Longdiv => {
+                    // pembagian panjang: kait kiri-atas + bar atas +
+                    // dinding kanan
+                    vec![
+                        (x0, y1 - 0.24 * size),
+                        (x0 + 0.14 * size, y1),
+                        (x1, y1),
+                        (x1, y0),
+                    ]
+                }
+                crate::node::EncloseKind::Actuarial => {
+                    // bar atas + dinding kanan saja (seperti ¬)
+                    vec![(x0, y1), (x1, y1), (x1, y0)]
+                }
             };
             out.push(LayoutElem::Polyline {
                 pts,
@@ -773,6 +853,15 @@ fn brace_polyline(x: f32, bottom: f32, h: f32, tick: f32, left: bool) -> LayoutE
 fn is_combining(ch: char) -> bool {
     let u = ch as u32;
     (0x0300..=0x036F).contains(&u) || (0x20D0..=0x20FF).contains(&u)
+}
+
+/// Apakah char combining yang dirancang MENGGANTUNG DI BAWAH baseline
+/// (low line U+0332, macron below U+0331, tilde below U+0330, dsb. dan
+/// blok combining marks for symbols below U+20EC–U+20EF) — dipakai
+/// layout `Over` untuk accent `munder` (mark di bawah base).
+fn is_combining_below(ch: char) -> bool {
+    let u = ch as u32;
+    (0x0316..=0x033F).contains(&u) || (0x20EC..=0x20EF).contains(&u)
 }
 
 fn needs_space(
@@ -1566,5 +1655,218 @@ mod tests {
             })
             .collect();
         assert!((sizes[1] - SCRIPT_SCALE).abs() < 1e-6, "prime scriptsize");
+    }
+
+    // ------------------------------------------------------------------
+    // munder nyata / scriptlevel / mathvariant / spacing text — v1.0.4
+    // ------------------------------------------------------------------
+
+    /// Parse MathML & ambil node pertama (untuk smoke test layout).
+    fn first_node(mathml: &str) -> MathNode {
+        match crate::mathml::parse(mathml).unwrap() {
+            MathNode::Row(items) => items.into_iter().next().unwrap(),
+            other => other,
+        }
+    }
+
+    #[test]
+    fn munder_script_below_even_in_text_style() {
+        let f = BuiltinStrokeFont;
+        // munder MathML: script di bawah base APA PUN display style-nya
+        let inner = first_node("<math><munder><mi>x</mi><mi>i</mi></munder></math>");
+        let n = MathNode::Style {
+            body: Box::new(inner),
+            display: false,
+        };
+        let l = layout(&n, &f, 1.0);
+        let glyphs: Vec<(char, f32, f32, f32)> = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { ch, x, y, size, .. } => Some((*ch, *x, *y, *size)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(glyphs.len(), 2, "{glyphs:?}");
+        let (_, base_x, base_y, _) = glyphs.iter().find(|g| g.0 == 'x').copied().unwrap();
+        let (_, sub_x, sub_y, sub_size) = glyphs.iter().find(|g| g.0 == 'i').copied().unwrap();
+        assert!(base_y.abs() < 1e-6, "base di baseline");
+        assert!(sub_y < base_y, "script di BAWAH base (bukan di samping): {glyphs:?}");
+        // ter-center di bawah base — bukan terdorong ke kanan seperti msub
+        let base_w = f.advance('x');
+        assert!(
+            sub_x < base_x + base_w,
+            "script center di bawah base: base_x={base_x} sub_x={sub_x}"
+        );
+        // script 30% lebih kecil
+        assert!((sub_size - SCRIPT_SCALE).abs() < 1e-6, "sub_size={sub_size}");
+    }
+
+    #[test]
+    fn munder_display_mode_below_too() {
+        let f = BuiltinStrokeFont;
+        let n = first_node("<math><munder><mo>∑</mo><mi>i</mi></munder></math>");
+        let l = layout(&n, &f, 1.0);
+        let glyphs: Vec<(char, f32, f32)> = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { ch, x, y, .. } => Some((*ch, *x, *y)),
+                _ => None,
+            })
+            .collect();
+        let sum_y = glyphs.iter().find(|g| g.0 == '∑').unwrap().2;
+        let sub_y = glyphs.iter().find(|g| g.0 == 'i').unwrap().2;
+        assert!(sum_y.abs() < 1e-6 && sub_y < sum_y, "{glyphs:?}");
+    }
+
+    #[test]
+    fn over_below_mark_extends_descent() {
+        let f = BuiltinStrokeFont;
+        // munder dengan accent bawah (U+0332 low line) -> mark di bawah
+        let n = first_node("<math><munder><mi>x</mi><mo>\u{0332}</mo></munder></math>");
+        let l = layout(&n, &f, 1.0);
+        assert_eq!(l.glyph_count(), 2, "base + mark");
+        // mark pada baseline (combining menggantung ke bawah), descent
+        // bertambah, ascent tidak
+        let base = layout(&MathNode::Symbol { ch: 'x', class: SymbolClass::Letter }, &f, 1.0);
+        assert!(l.descent > base.descent, "descent bertambah: {}", l.descent);
+        assert!((l.ascent - base.ascent).abs() < 1e-5, "ascent tetap");
+        // Over dengan mark ATAS tetap memperpanjang ascent (regresi)
+        let over = layout(
+            &MathNode::Over {
+                base: Box::new(MathNode::Symbol { ch: 'x', class: SymbolClass::Letter }),
+                mark: '\u{0304}',
+            },
+            &f,
+            1.0,
+        );
+        assert!(over.ascent > base.ascent, "mark atas tetap di atas");
+    }
+
+    #[test]
+    fn font_math_marker_is_transparent() {
+        let f = BuiltinStrokeFont;
+        let inner = MathNode::Symbol {
+            ch: 'x',
+            class: SymbolClass::Letter,
+        };
+        let plain = layout(&inner, &f, 1.0);
+        let marked = layout(
+            &MathNode::Font {
+                body: Box::new(inner.clone()),
+                variant: crate::node::MathVariant::Math,
+            },
+            &f,
+            1.0,
+        );
+        assert_eq!(plain, marked, "marker Font{{Math}} tidak mengubah layout");
+    }
+
+    #[test]
+    fn font_script_variant_shrinks_size() {
+        let f = BuiltinStrokeFont;
+        let inner = || {
+            MathNode::Symbol {
+                ch: 'x',
+                class: SymbolClass::Letter,
+            }
+        };
+        let l = layout(
+            &MathNode::Font {
+                body: Box::new(inner()),
+                variant: crate::node::MathVariant::Script,
+            },
+            &f,
+            1.0,
+        );
+        let sizes: Vec<f32> = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { size, .. } => Some(*size),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sizes, vec![SCRIPT_SCALE], "scriptlevel 1 = 0.7em");
+        // bersarang dua level = 0.49
+        let l2 = layout(
+            &MathNode::Font {
+                body: Box::new(MathNode::Font {
+                    body: Box::new(inner()),
+                    variant: crate::node::MathVariant::Script,
+                }),
+                variant: crate::node::MathVariant::Script,
+            },
+            &f,
+            1.0,
+        );
+        let sizes2: Vec<f32> = l2
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                LayoutElem::Glyph { size, .. } => Some(*size),
+                _ => None,
+            })
+            .collect();
+        assert!((sizes2[0] - SCRIPT_SCALE * SCRIPT_SCALE).abs() < 1e-6);
+    }
+
+    #[test]
+    fn text_style_tightens_op_spacing() {
+        let f = BuiltinStrokeFont;
+        let row = || {
+            MathNode::Row(vec![
+                sym('1', SymbolClass::Digit),
+                sym('+', SymbolClass::Operator),
+                sym('2', SymbolClass::Digit),
+            ])
+        };
+        let disp = layout(&row(), &f, 1.0);
+        let text = layout(
+            &MathNode::Style {
+                body: Box::new(row()),
+                display: false,
+            },
+            &f,
+            1.0,
+        );
+        assert!(
+            text.width < disp.width,
+            "displaystyle=false merapatkan operator: {} < {}",
+            text.width,
+            disp.width
+        );
+        assert!((text.width - disp.width + 2.0 * (OP_SPACE - OP_SPACE_TEXT)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn enclose_rounded_longdiv_actuarial_polylines() {
+        let f = BuiltinStrokeFont;
+        let body = || Box::new(sym('x', SymbolClass::Letter));
+        let pts_of = |k: crate::node::EncloseKind| {
+            let l = layout(
+                &MathNode::Enclose { body: body(), kind: k },
+                &f,
+                1.0,
+            );
+            l.elems
+                .iter()
+                .find_map(|e| match e {
+                    LayoutElem::Polyline { pts, .. } => Some(pts.len()),
+                    _ => None,
+                })
+                .unwrap_or(0)
+        };
+        assert_eq!(pts_of(crate::node::EncloseKind::Rounded), 9, "chamfer 8 sudut + tutup");
+        assert_eq!(pts_of(crate::node::EncloseKind::Longdiv), 4, "kait + bar + dinding");
+        assert_eq!(pts_of(crate::node::EncloseKind::Actuarial), 3, "bar + dinding");
+        // lebar tetap lebih besar dari base (padding kotak)
+        let ld = layout(
+            &MathNode::Enclose { body: body(), kind: crate::node::EncloseKind::Longdiv },
+            &f,
+            1.0,
+        );
+        assert!(ld.width > layout(&*body(), &f, 1.0).width);
     }
 }

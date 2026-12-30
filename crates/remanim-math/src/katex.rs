@@ -5,10 +5,13 @@
 //! - error terstruktur dengan `kind`, `command`, `position`
 //! - saran perintah (edit distance kecil) — padanan pesan
 //!   `UnsupportedCommand: ... Did you mean ...?`
-//! - warning (double superscript dsb) — padanan log warning KaTeX.
+//! - saran nama environment tidak dikenal (`UnknownEnvironment`)
+//! - warning (double superscript / subscript dsb) — padanan log warning
+//!   KaTeX.
 //! - `validate_katex` — mode ketat: error granular
-//!   (UnknownCommand, DoubleSuperscript, UnterminatedGroup,
-//!   InvalidDelimSize, MathModeOnly, TextModeOnly).
+//!   (UnknownCommand, UnknownEnvironment, UnmatchedLeftRight,
+//!   DoubleSuperscript, UnterminatedGroup, InvalidDelimSize,
+//!   MathModeOnly, TextModeOnly).
 
 use crate::latex::{parse_diagnostics, KNOWN_COMMANDS};
 use crate::node::MathNode;
@@ -20,6 +23,10 @@ pub enum KaTeXErrorKind {
     UnsupportedCommand,
     /// Perintah tidak ada di kamus sama sekali.
     UnknownCommand,
+    /// Environment `\begin{...}` tidak dikenal (dengan saran nama mirip).
+    UnknownEnvironment,
+    /// `\left` tanpa `\right` (atau `\right` tanpa `\left`).
+    UnmatchedLeftRight,
     /// Kurung kurawal tidak seimbang.
     UnbalancedBrace,
     /// Grup/environment dibuka tapi tidak pernah ditutup.
@@ -111,8 +118,34 @@ fn suggest(bad: &str) -> Vec<String> {
         .collect()
 }
 
+/// Saran nama environment untuk `\begin{...}` yang tidak dikenal
+/// (padanan KaTeX "Unknown environment: ... Did you mean ...?").
+fn suggest_env(bad: &str) -> Vec<String> {
+    let mut scored: Vec<(usize, &str)> = crate::latex::KNOWN_ENVIRONMENTS
+        .iter()
+        .map(|c| (edit_distance(bad, c, 3), *c))
+        .filter(|(d, _)| *d <= 2)
+        .collect();
+    scored.sort_by_key(|(d, _)| *d);
+    scored
+        .into_iter()
+        .take(3)
+        .map(|(_, c)| c.to_string())
+        .collect()
+}
+
 fn classify(e: &crate::latex::LatexError) -> (KaTeXErrorKind, Vec<String>) {
     let msg = &e.message;
+    // environment tidak dikenal -> UnknownEnvironment + saran nama env.
+    // Cek ini sebelum cabang perintah umum di bawah.
+    if msg.contains("environment") && msg.contains("belum didukung") {
+        let suggestions = e
+            .command
+            .as_deref()
+            .map(suggest_env)
+            .unwrap_or_default();
+        return (KaTeXErrorKind::UnknownEnvironment, suggestions);
+    }
     if let Some(cmd) = &e.command {
         if msg.contains("belum didukung") {
             let suggestions = suggest(cmd);
@@ -142,6 +175,25 @@ fn classify(e: &crate::latex::LatexError) -> (KaTeXErrorKind, Vec<String>) {
     (KaTeXErrorKind::ParseError, Vec::new())
 }
 
+/// LatexError -> KaTeXError dengan awalan pesan sesuai kind.
+fn to_katex_error(e: crate::latex::LatexError) -> KaTeXError {
+    let (kind, suggestions) = classify(&e);
+    let message = match kind {
+        KaTeXErrorKind::UnsupportedCommand | KaTeXErrorKind::UnknownCommand => {
+            format!("UnsupportedCommand: {}", e.message)
+        }
+        KaTeXErrorKind::UnknownEnvironment => format!("UnknownEnvironment: {}", e.message),
+        _ => e.message,
+    };
+    KaTeXError {
+        kind,
+        command: e.command,
+        message,
+        position: e.position,
+        suggestions,
+    }
+}
+
 /// Parse KaTeX -> MathNode dengan error terstruktur.
 pub fn parse(src: &str) -> Result<MathNode, KaTeXError> {
     parse_with_warnings(src).map(|(n, _)| n)
@@ -160,21 +212,7 @@ pub fn parse_with_warnings(src: &str) -> Result<(MathNode, Vec<KaTeXWarning>), K
                 })
                 .collect(),
         )),
-        Err(e) => {
-            let (kind, suggestions) = classify(&e);
-            Err(KaTeXError {
-                kind,
-                command: e.command,
-                message: match kind {
-                    KaTeXErrorKind::UnsupportedCommand | KaTeXErrorKind::UnknownCommand => {
-                        format!("UnsupportedCommand: {}", e.message)
-                    }
-                    _ => e.message,
-                },
-                position: e.position,
-                suggestions,
-            })
-        }
+        Err(e) => Err(to_katex_error(e)),
     }
 }
 
@@ -186,7 +224,8 @@ const DELIM_COMMANDS: &[&str] = &[
 ];
 
 fn is_delim_char(c: char) -> bool {
-    matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '|' | '/' | '<' | '>' | '〈' | '〉' | '⌊' | '⌋' | '⌈' | '⌉')
+    // '.' = delimiter kosong (\left. .. \right.)
+    matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '|' | '/' | '<' | '>' | '.' | '〈' | '〉' | '⌊' | '⌋' | '⌈' | '⌉')
 }
 
 /// Perintah yang hanya valid di math mode (tidak boleh di dalam
@@ -196,7 +235,8 @@ const MATH_ONLY_COMMANDS: &[&str] = &[
     "end", "overbrace", "underbrace", "overline", "underline", "overset", "underset", "stackrel",
     "substack", "displaystyle", "textstyle", "phantom", "hphantom", "not", "middle", "left",
     "right", "sum", "prod", "coprod", "int", "iint", "iiint", "oint", "bigcup", "bigcap",
-    "bigoplus", "bigotimes", "lim", "max", "min", "sup", "inf",
+    "bigoplus", "bigotimes", "bigvee", "bigwedge", "bigodot", "biguplus", "bigsqcup", "lim",
+    "max", "min", "sup", "inf", "boxed", "pmod", "bmod",
 ];
 
 /// Validasi ketat gaya KaTeX: source harus parse bersih TANPA warning
@@ -204,21 +244,7 @@ const MATH_ONLY_COMMANDS: &[&str] = &[
 /// `throwOnError: true`.
 pub fn validate_katex(src: &str) -> Result<(), KaTeXError> {
     // 1. parse dasar
-    let (_, warns) = parse_diagnostics(src).map_err(|e| {
-        let (kind, suggestions) = classify(&e);
-        KaTeXError {
-            kind,
-            command: e.command,
-            message: match kind {
-                KaTeXErrorKind::UnsupportedCommand | KaTeXErrorKind::UnknownCommand => {
-                    format!("UnsupportedCommand: {}", e.message)
-                }
-                _ => e.message,
-            },
-            position: e.position,
-            suggestions,
-        }
-    })?;
+    let (_, warns) = parse_diagnostics(src).map_err(to_katex_error)?;
     // 2. warning double script -> error ketat
     for w in &warns {
         if w.contains("superscript") || w.contains("subscript") {
@@ -332,6 +358,37 @@ pub fn validate_katex(src: &str) -> Result<(), KaTeXError> {
             }
             _ => {}
         }
+    }
+    // 5. keseimbangan \left..\right — \right tanpa \left, atau \left
+    //    yang tidak pernah ditutup \right
+    let mut lr_depth = 0usize;
+    for (i, t) in tokens.iter().enumerate() {
+        let pos = positions.get(i).copied();
+        match t {
+            crate::latex::Tok::Command(c) if c == "left" => lr_depth += 1,
+            crate::latex::Tok::Command(c) if c == "right" => {
+                if lr_depth == 0 {
+                    return Err(KaTeXError {
+                        kind: KaTeXErrorKind::UnmatchedLeftRight,
+                        command: Some("right".into()),
+                        message: "UnmatchedLeftRight: \\right tanpa \\left".into(),
+                        position: pos,
+                        suggestions: Vec::new(),
+                    });
+                }
+                lr_depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    if lr_depth > 0 {
+        return Err(KaTeXError {
+            kind: KaTeXErrorKind::UnmatchedLeftRight,
+            command: Some("left".into()),
+            message: "UnmatchedLeftRight: \\left tanpa \\right".into(),
+            position: None,
+            suggestions: Vec::new(),
+        });
     }
     Ok(())
 }
@@ -489,5 +546,107 @@ mod tests {
         // parse biasa (lenient) menerima sintaks baru
         assert!(parse(r"\dfrac{1}{2} + \overbrace{ab}^{n}").is_ok());
         assert!(parse(r"\lim_{x \to 0} \frac{\sin x}{x}").is_ok());
+    }
+
+    // ------------------------------------------------------------------
+    // UnknownEnvironment — saran nama environment (v1.0.4)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn unknown_env_suggests_similar() {
+        // typo "matirx" -> saran "matrix"
+        let err = parse(r"\begin{matirx} a \end{matirx}").unwrap_err();
+        assert_eq!(err.kind, KaTeXErrorKind::UnknownEnvironment, "err = {err}");
+        assert!(
+            err.suggestions.contains(&"matrix".to_string()),
+            "saran = {:?}",
+            err.suggestions
+        );
+        assert!(err.message.contains("UnknownEnvironment"), "msg = {err}");
+        // saran tampil di Display, bukan di field message
+        assert!(err.to_string().contains("mungkin maksudmu"), "msg = {err}");
+    }
+
+    #[test]
+    fn unknown_env_no_suggestion() {
+        // nama sama sekali tidak mirip -> UnknownEnvironment tanpa saran
+        let err = parse(r"\begin{zzzzzz} a \end{zzzzzz}").unwrap_err();
+        assert_eq!(err.kind, KaTeXErrorKind::UnknownEnvironment, "err = {err}");
+        assert!(err.suggestions.is_empty());
+        // command = nama environment, bukan "begin"
+        assert_eq!(err.command.as_deref(), Some("zzzzzz"));
+    }
+
+    // ------------------------------------------------------------------
+    // UnmatchedLeftRight — \left / \right tidak berpasangan (v1.0.4)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn unmatched_right_errors() {
+        // \right tanpa \left (parse lenient lolos, validate ketat error)
+        assert!(parse(r"x \right)").is_ok());
+        let err = validate_katex(r"x \right)").unwrap_err();
+        assert_eq!(err.kind, KaTeXErrorKind::UnmatchedLeftRight, "err = {err}");
+        assert!(err.message.contains("right"));
+    }
+
+    #[test]
+    fn unmatched_left_errors() {
+        // \left yang tidak pernah ditutup \right
+        let err = validate_katex(r"\left( x + y").unwrap_err();
+        assert_eq!(err.kind, KaTeXErrorKind::UnmatchedLeftRight, "err = {err}");
+        assert!(err.message.contains("left"));
+    }
+
+    #[test]
+    fn matched_left_right_ok() {
+        assert!(validate_katex(r"\left( \frac{a}{b} \right)").is_ok());
+        // \left. / \right. tetap berpasangan
+        assert!(validate_katex(r"\left. x \middle| y \right.").is_ok());
+    }
+
+    // ------------------------------------------------------------------
+    // Warning double-subscript (v1.0.4)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn double_subscript_warning() {
+        let (_, warns) = parse_with_warnings("x_1_2").unwrap();
+        assert!(
+            warns.iter().any(|w| w.message.contains("subscript")),
+            "warnings = {warns:?}"
+        );
+        // mode ketat: warning jadi error
+        let err = validate_katex("x_1_2").unwrap_err();
+        assert_eq!(err.kind, KaTeXErrorKind::DoubleSuperscript, "err = {err}");
+        assert!(err.message.contains("subscript"));
+    }
+
+    // ------------------------------------------------------------------
+    // Sintaks & simbol baru v1.0.4 lewat jalur KaTeX
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn validate_accepts_new_symbols_and_commands() {
+        for src in [
+            r"\top \bot \therefore \because",
+            r"\bigvee_{i=1}^{n} x_i \bigwedge_{j=1}^{m} y_j",
+            r"\boxed{E = mc^2}",
+            r"a \equiv b \pmod{p}",
+            r"\begin{pmatrix} \oslash & \boxplus \\ \circledast & \intercal \end{pmatrix}",
+            r"\left\{ x \mid x > 0 \right\}",
+            r"\leqslant \subsetneq \varnothing \dashrightarrow",
+        ] {
+            assert!(validate_katex(src).is_ok(), "harus valid: {src}");
+        }
+    }
+
+    #[test]
+    fn validate_boxed_and_pmod_are_math_only() {
+        let err = validate_katex(r"\text{a \boxed{b}}").unwrap_err();
+        assert_eq!(err.kind, KaTeXErrorKind::MathModeOnly, "err = {err}");
+        assert_eq!(err.command.as_deref(), Some("boxed"));
+        let err2 = validate_katex(r"\text{a \pmod{2}}").unwrap_err();
+        assert_eq!(err2.kind, KaTeXErrorKind::MathModeOnly, "err2 = {err2}");
     }
 }
