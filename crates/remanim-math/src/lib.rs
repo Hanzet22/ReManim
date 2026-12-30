@@ -32,6 +32,7 @@ pub mod mathml;
 pub mod mathtex;
 pub mod node;
 pub mod pipeline;
+pub mod table;
 pub mod text;
 
 pub use error::MathError;
@@ -45,4 +46,5 @@ pub use mathml::{latex_to_mathml, mathml_to_latex};
 pub use mathtex::{tex, tex_family, MathTex};
 pub use node::{EncloseKind, MathNode, MathVariant, MatrixDelim, SymbolClass};
 pub use pipeline::{MathSource, MathTextRenderer, ReMathRenderer, RenderedMath, DEFAULT_FONT_SIZE};
+pub use table::{CellAlignment, MathTable, Table, TableConfig, DEFAULT_H_BUFF, DEFAULT_V_BUFF};
 pub use text::{TextLayout, TextRenderer, DEFAULT_TEXT_SIZE};

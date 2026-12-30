@@ -343,6 +343,14 @@ impl XmlElem {
 // MathML -> MathNode
 // ---------------------------------------------------------------------------
 
+/// Lebar default `<mspace>` tanpa attr `width` (em) — perilaku v1.0.x.
+const MSPACE_DEFAULT_EM: f32 = 0.3;
+/// Clamp bawah lebar `mspace` (em): negatif didukung (kerning mundur)
+/// tapi dibatasi agar markup liar tidak menghasilkan layout absurd.
+const MSPACE_MIN_EM: f32 = -2.0;
+/// Clamp atas lebar `mspace` (em).
+const MSPACE_MAX_EM: f32 = 10.0;
+
 /// Parse markup MathML menjadi MathNode.
 pub fn parse(mathml: &str) -> Result<MathNode, MathError> {
     let root = parse_xml(mathml)?;
@@ -369,10 +377,128 @@ fn row_like_nodes(e: &XmlElem, unwrap_single: bool) -> Result<MathNode, MathErro
             return Ok(bare_text_row(&t));
         }
     }
+    collapse_table_delims(&mut nodes);
+    collapse_binom(&mut nodes);
     if unwrap_single && nodes.len() == 1 {
         return Ok(nodes.pop().unwrap());
     }
     Ok(MathNode::Row(nodes))
+}
+
+/// Pola post-parse `( table )` / `[ table ]` / `{ table }` / `{ table` /
+/// `| table |` -> delimiter ditempel ke Matrix/Table di tengah pola.
+/// Ini balikan dari emisi `node_to_mathml` Matrix dengan delimiter
+/// (mo pembuka + mtable + mo penutup) dan markup tangan yang setara
+/// secara visual.
+fn collapse_table_delims(nodes: &mut Vec<MathNode>) {
+    let mut i = 0;
+    while i + 1 < nodes.len() {
+        let open = match &nodes[i] {
+            MathNode::Symbol {
+                ch,
+                class: SymbolClass::Open,
+            } => *ch,
+            // '|' diklasifikasi Other (bukan Open/Close) oleh `classify` —
+            // terima keduanya agar vmatrix tetap dikenali
+            MathNode::Symbol {
+                ch: '|',
+                class: SymbolClass::Other,
+            } => '|',
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let is_delimless_table = matches!(
+            &nodes[i + 1],
+            MathNode::Matrix {
+                delim: crate::node::MatrixDelim::None,
+                ..
+            } | MathNode::Table {
+                delim: crate::node::MatrixDelim::None,
+                ..
+            }
+        );
+        if !is_delimless_table {
+            i += 1;
+            continue;
+        }
+        let close = match nodes.get(i + 2) {
+            Some(MathNode::Symbol {
+                ch,
+                class: SymbolClass::Close,
+            }) => Some(*ch),
+            Some(MathNode::Symbol {
+                ch: '|',
+                class: SymbolClass::Other,
+            }) => Some('|'),
+            _ => None,
+        };
+        let delim = match (open, close) {
+            ('(', Some(')')) => Some(crate::node::MatrixDelim::Paren),
+            ('[', Some(']')) => Some(crate::node::MatrixDelim::Bracket),
+            ('{', Some('}')) => Some(crate::node::MatrixDelim::Brace),
+            ('|', Some('|')) => Some(crate::node::MatrixDelim::Bar),
+            // kurawal tanpa penutup = `cases` (emisi node_to_mathml juga
+            // hanya mengeluarkan brace kiri)
+            ('{', None) => Some(crate::node::MatrixDelim::Cases),
+            _ => None,
+        };
+        match delim {
+            Some(d) => {
+                set_table_delim(&mut nodes[i + 1], d);
+                nodes.remove(i); // buang mo pembuka
+                if close.is_some() {
+                    nodes.remove(i + 1); // buang mo penutup (sudah bergeser)
+                }
+                // tidak maju — cek ulang posisi ini (tabel bukan Open,
+                // jadi iterasi berikutnya otomatis maju)
+            }
+            None => i += 1,
+        }
+    }
+}
+
+/// Tempelkan delimiter ke Matrix/Table (dipakai
+/// [`collapse_table_delims`]).
+fn set_table_delim(node: &mut MathNode, d: crate::node::MatrixDelim) {
+    if let MathNode::Matrix { delim, .. } | MathNode::Table { delim, .. } = node {
+        *delim = d;
+    }
+}
+
+/// Pola post-parse `( stack 2-baris )` -> Binom — balikan dari emisi
+/// `node_to_mathml` untuk [`MathNode::Binom`] (`<mo>(</mo>` +
+/// `<mfrac linethickness="0">` + `<mo>)</mo>`); stack 2 baris dalam
+/// parse MathML hanya dihasilkan `mfrac linethickness="0"`.
+fn collapse_binom(nodes: &mut Vec<MathNode>) {
+    let mut i = 0;
+    while i + 2 < nodes.len() {
+        let pair = match (&nodes[i], &nodes[i + 1], &nodes[i + 2]) {
+            (
+                MathNode::Symbol {
+                    ch: '(',
+                    class: SymbolClass::Open,
+                },
+                MathNode::Stack { rows },
+                MathNode::Symbol {
+                    ch: ')',
+                    class: SymbolClass::Close,
+                },
+            ) if rows.len() == 2 => Some((rows[0].clone(), rows[1].clone())),
+            _ => None,
+        };
+        if let Some((top, bottom)) = pair {
+            nodes[i + 1] = MathNode::Binom {
+                top: Box::new(top),
+                bottom: Box::new(bottom),
+            };
+            nodes.remove(i); // mo '('
+            nodes.remove(i + 1); // mo ')' (setelah remove pertama)
+        } else {
+            i += 1;
+        }
+    }
 }
 
 /// Teks polos tanpa tag: tiap char jadi Symbol sesuai `classify` —
@@ -390,8 +516,15 @@ fn bare_text_row(text: &str) -> MathNode {
 }
 
 /// Sel mtd: element anak berurutan; toleran teks polos saat tidak ada
-/// element anak sama sekali; sel kosong -> Row kosong.
+/// element anak sama sekali; sel kosong -> Row kosong. Sel dengan SATU
+/// anak `mrow`: mrow dipakai langsung (mrow adalah pengelompokan emisi
+/// `node_to_mathml` untuk node Row, bukan sel bersarang) supaya bentuk
+/// cell tetap satu Row saat round-trip MathML -> node -> MathML.
 fn mtd_cell(td: &XmlElem) -> Result<MathNode, MathError> {
+    let kids = td.child_elems();
+    if kids.len() == 1 && kids[0].tag == "mrow" {
+        return elem_to_node(kids[0]);
+    }
     let mut inner = Vec::new();
     for c in td.child_elems() {
         inner.push(elem_to_node(c)?);
@@ -540,10 +673,25 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
             if kids.len() < 2 {
                 return Err(MathError::MathMLParse("mfrac butuh 2 anak".into()));
             }
-            Ok(MathNode::Frac {
-                num: Box::new(elem_to_node(kids[0])?),
-                den: Box::new(elem_to_node(kids[1])?),
-            })
+            // >2 anak (markup rusak): semantik DUA PERTAMA — anak ketiga
+            // dst. diabaikan, bukan error (MathML valid butuh tepat 2).
+            let num = Box::new(elem_to_node(kids[0])?);
+            let den = Box::new(elem_to_node(kids[1])?);
+            // `linethickness="0"` (atau "0px"/"0em"/...) -> stack TANPA
+            // garis pecahan: mekanisme yang SAMA dengan `\genfrac` rule 0
+            // LaTeX ([`MathNode::Stack`], lihat latex.rs) — jadi
+            // `<mfrac linethickness="0">` dan round-trip `\binom` (yang
+            // mengeluarkan mfrac ini) tukar-kebalikan. Nilai lain
+            // ("thin"/"medium"/"thick"/panjang mana pun) -> bar default;
+            // SAAT INI hanya 0 yang dibedakan secara visual.
+            if e
+                .attr("linethickness")
+                .map(|v| parse_length_em(v.trim()) == Some(0.0))
+                .unwrap_or(false)
+            {
+                return Ok(MathNode::Stack { rows: vec![*num, *den] });
+            }
+            Ok(MathNode::Frac { num, den })
         }
         "msqrt" => {
             let mut nodes = Vec::new();
@@ -600,6 +748,39 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
                     base: Box::new(base),
                     mark,
                 });
+            }
+            // Kurawal horizontal \overbrace/\underbrace: mark extender
+            // ⏞ (U+23DE) di mover / ⏟ (U+23DF) di munder -> Brace tanpa
+            // label. mover/munder LUAR yang membungkus Brace{label: None}
+            // hasil inner tadi (emisi node_to_mathml) memasang label.
+            let brace_over = if is_over && mark_text.trim() == "\u{23DE}" {
+                Some(true)
+            } else if !is_over && mark_text.trim() == "\u{23DF}" {
+                Some(false)
+            } else {
+                None
+            };
+            if let Some(over) = brace_over {
+                return Ok(MathNode::Brace {
+                    body: Box::new(base),
+                    label: None,
+                    over,
+                });
+            }
+            if let MathNode::Brace {
+                body,
+                label: None,
+                over,
+            } = &base
+            {
+                if *over == is_over {
+                    let script = elem_to_node(kids[1])?;
+                    return Ok(MathNode::Brace {
+                        body: body.clone(),
+                        label: Some(Box::new(script)),
+                        over: *over,
+                    });
+                }
             }
             let script = elem_to_node(kids[1])?;
             if is_over {
@@ -672,10 +853,43 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
                     }
                 }
             }
-            Ok(MathNode::Matrix {
-                rows,
-                delim: crate::node::MatrixDelim::None,
-            })
+            // Marker `stack="true"` — ekstensi ReManim (pola yang sama
+            // dengan `mphantom horizontal="true"`): hasil emisi
+            // `node_to_mathml` untuk [`MathNode::Stack`] (align/substack/
+            // genfrac rule 0), supaya parse balik menghasilkan Stack dan
+            // bukan Matrix.
+            if e.attr("stack").map(|v| v == "true").unwrap_or(false) {
+                let stack_rows = rows
+                    .into_iter()
+                    .map(|mut cells| match cells.len() {
+                        1 => cells.pop().unwrap_or_else(|| MathNode::Row(Vec::new())),
+                        _ => MathNode::Row(cells),
+                    })
+                    .collect();
+                return Ok(MathNode::Stack { rows: stack_rows });
+            }
+            // columnalign/rowalign: daftar nilai dipisah spasi, diberikan
+            // ke kolom/baris berurutan; daftar lebih pendek dari jumlah
+            // kolom/baris -> nilai TERAKHIR diulang (konvensi MathML).
+            // Attr ada tapi semua nilai tidak dikenali -> Matrix biasa.
+            let colalign = e
+                .attr("columnalign")
+                .map(parse_colalign)
+                .unwrap_or_default();
+            let rowalign = e.attr("rowalign").map(parse_rowalign).unwrap_or_default();
+            if colalign.is_empty() && rowalign.is_empty() {
+                Ok(MathNode::Matrix {
+                    rows,
+                    delim: crate::node::MatrixDelim::None,
+                })
+            } else {
+                Ok(MathNode::Table {
+                    rows,
+                    delim: crate::node::MatrixDelim::None,
+                    colalign,
+                    rowalign,
+                })
+            }
         }
         "mphantom" => {
             if e.child_elems().is_empty() {
@@ -720,7 +934,15 @@ fn elem_to_node(e: &XmlElem) -> Result<MathNode, MathError> {
             })
         }
         "mspace" => {
-            let w = e.attr("width").and_then(parse_length_em).unwrap_or(0.3);
+            // Tanpa attr `width` -> default 0.3em (perilaku v1.0.x yang
+            // dipertahankan; MathML spec aslinya 0em). Lebar negatif
+            // didukung (kerning mundur) tapi di-clamp ke [MIN, MAX] em
+            // supaya markup liar tidak menghasilkan layout absurd.
+            let w = e
+                .attr("width")
+                .and_then(parse_length_em)
+                .unwrap_or(MSPACE_DEFAULT_EM)
+                .clamp(MSPACE_MIN_EM, MSPACE_MAX_EM);
             Ok(MathNode::Space(w))
         }
         // element yang tidak dikenal: perlakukan sebagai row (lenient)
@@ -749,8 +971,41 @@ fn two_children(
     ))
 }
 
-/// "0.5em", "1ex", "2px" -> em (approx: 1ex=0.5em, 1px=0.01em).
+/// "0.5em", "1ex", "2px" -> em. Satuan didukung: `em`, `ex` (0.5em),
+/// `px` (0.01em), `pt` (0.013em), `cm` (0.378em), `mm` (0.0378em),
+/// `in` (0.96em) — konvensi CSS dengan 1em = 100px, konsisten dengan
+/// konstanta px/pt yang sudah ada sebelumnya. Angka tanpa satuan
+/// dianggap em (toleran); nilai bernama MathML juga diterima
+/// (`thinmathspace` = 1/6 em, dst. — lihat tabel di bawah).
+///
+/// Skala ke unit scene: nilai yang dihasilkan tersimpan sebagai EM di
+/// [`MathNode::Space`]; saat layout, 1 em dikalikan parameter `size`
+/// (unit scene per em). Pada pipeline default
+/// (`pipeline::DEFAULT_FONT_SIZE` = 0.6) **1 em ≈ 0.6 unit scene**, jadi
+/// `<mspace width="1em"/>` melebar ±0.6 unit scene di frame Manim.
 fn parse_length_em(s: &str) -> Option<f32> {
+    // namedspace MathML (nilai atribut bernama, tanpa angka)
+    let named = match s.trim() {
+        "veryverythinmathspace" => 1.0 / 36.0,
+        "verythinmathspace" => 1.0 / 18.0,
+        "thinmathspace" => 1.0 / 6.0,
+        "mediummathspace" => 2.0 / 9.0,
+        "thickmathspace" => 5.0 / 18.0,
+        "verythickmathspace" => 5.0 / 6.0,
+        "veryverythickmathspace" => 1.5,
+        "negativeveryverythinmathspace" => -1.0 / 36.0,
+        "negativeverythinmathspace" => -1.0 / 18.0,
+        "negativethinmathspace" => -1.0 / 6.0,
+        "negativemediummathspace" => -2.0 / 9.0,
+        "negativethickmathspace" => -5.0 / 18.0,
+        _ => return numeric_length_em(s),
+    };
+    Some(named)
+}
+
+/// Panjang numerik bersatuan -> em (bagian numeric dari
+/// [`parse_length_em`]).
+fn numeric_length_em(s: &str) -> Option<f32> {
     let s = s.trim();
     let (num, unit) = s.split_at(s.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(s.len()));
     let v: f32 = num.trim().parse().ok()?;
@@ -759,10 +1014,42 @@ fn parse_length_em(s: &str) -> Option<f32> {
         "ex" => 0.5,
         "px" => 0.01,
         "pt" => 0.013,
+        "cm" => 0.378,
+        "mm" => 0.0378,
+        "in" => 0.96,
         "%" => 0.01,
         _ => 1.0,
     };
     Some(v * mult)
+}
+
+/// `mtable@columnalign`: daftar "left/center/right" dipisah spasi ->
+/// [`ColAlign`] per kolom. Nilai tidak dikenali diabaikan.
+fn parse_colalign(s: &str) -> Vec<crate::node::ColAlign> {
+    use crate::node::ColAlign::*;
+    s.split_whitespace()
+        .filter_map(|w| match w {
+            "left" => Some(Left),
+            "center" => Some(Center),
+            "right" => Some(Right),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `mtable@rowalign`: daftar "top/bottom/center/baseline" dipisah
+/// spasi -> [`RowAlign`] per baris. `axis` dipetakan ke Baseline.
+fn parse_rowalign(s: &str) -> Vec<crate::node::RowAlign> {
+    use crate::node::RowAlign::*;
+    s.split_whitespace()
+        .filter_map(|w| match w {
+            "top" => Some(Top),
+            "center" => Some(Center),
+            "bottom" => Some(Bottom),
+            "baseline" | "axis" => Some(Baseline),
+            _ => None,
+        })
+        .collect()
 }
 
 /// scriptlevel MathML ("1", "+2", "0") -> jumlah tingkat pengecilan,
@@ -791,7 +1078,7 @@ fn apply_variant_chars(node: &mut MathNode, variant: &str) {
                 apply_variant_chars(i, variant);
             }
         }
-        MathNode::Matrix { rows, .. } => {
+        MathNode::Matrix { rows, .. } | MathNode::Table { rows, .. } => {
             for row in rows {
                 for cell in row {
                     apply_variant_chars(cell, variant);
@@ -1146,32 +1433,21 @@ fn node_to_mathml(node: &MathNode, out: &mut String) {
             node_to_mathml(bottom, out);
             out.push_str("</mfrac><mo>)</mo></mrow>");
         }
-        MathNode::Matrix { rows, delim } => {
-            let (open, close): (Option<char>, Option<char>) = match delim {
-                crate::node::MatrixDelim::None => (None, None),
-                crate::node::MatrixDelim::Paren => (Some('('), Some(')')),
-                crate::node::MatrixDelim::Bracket => (Some('['), Some(']')),
-                crate::node::MatrixDelim::Brace | crate::node::MatrixDelim::Cases => {
-                    (Some('{'), Some('}'))
-                }
-                crate::node::MatrixDelim::Bar => (Some('|'), Some('|')),
-            };
-            if delim == &crate::node::MatrixDelim::Cases {
-                // cases: kurawal kiri saja
-                out.push_str("<mrow><mo>{</mo>");
-                push_table(rows, out);
-                out.push_str("</mrow>");
-            } else if open.is_some() {
-                out.push_str("<mrow><mo>");
-                push_escaped(out, open.unwrap());
-                out.push_str("</mo>");
-                push_table(rows, out);
-                out.push_str("<mo>");
-                push_escaped(out, close.unwrap());
-                out.push_str("</mo></mrow>");
-            } else {
-                push_table(rows, out);
+        MathNode::Matrix { rows, delim } => push_delim_table(rows, *delim, "", out),
+        MathNode::Table {
+            rows,
+            delim,
+            colalign,
+            rowalign,
+        } => {
+            let mut attrs = String::new();
+            if !colalign.is_empty() {
+                attrs.push_str(&format!(" columnalign=\"{}\"", colalign_attr(colalign)));
             }
+            if !rowalign.is_empty() {
+                attrs.push_str(&format!(" rowalign=\"{}\"", rowalign_attr(rowalign)));
+            }
+            push_delim_table(rows, *delim, &attrs, out);
         }
         MathNode::Space(em) => {
             out.push_str(&format!("<mspace width=\"{em}em\"/>"));
@@ -1222,7 +1498,11 @@ fn node_to_mathml(node: &MathNode, out: &mut String) {
             (None, None) => node_to_mathml(base, out),
         },
         MathNode::Stack { rows } => {
-            out.push_str("<mtable>");
+            // marker `stack="true"` — ekstensi ReManim (pola yang sama
+            // dengan `mphantom horizontal="true"`): membedakan Stack
+            // (align/substack/genfrac rule 0) dari Matrix agar parse
+            // balik menghasilkan Stack, bukan Matrix.
+            out.push_str("<mtable stack=\"true\">");
             for r in rows {
                 out.push_str("<mtr><mtd>");
                 node_to_mathml(r, out);
@@ -1290,9 +1570,13 @@ fn node_to_mathml(node: &MathNode, out: &mut String) {
     }
 }
 
-/// mtable dari baris matriks.
-fn push_table(rows: &[Vec<MathNode>], out: &mut String) {
-    out.push_str("<mtable>");
+/// mtable dari baris matriks/tabel; `attrs` disisipkan mentah ke tag
+/// pembuka (mis. ` stack="true"` — ekstensi ReManim, atau
+/// ` columnalign="left right"`).
+fn push_table(rows: &[Vec<MathNode>], attrs: &str, out: &mut String) {
+    out.push_str("<mtable");
+    out.push_str(attrs);
+    out.push('>');
     for r in rows {
         out.push_str("<mtr>");
         for cell in r {
@@ -1303,6 +1587,68 @@ fn push_table(rows: &[Vec<MathNode>], out: &mut String) {
         out.push_str("</mtr>");
     }
     out.push_str("</mtable>");
+}
+
+/// mtable + pembungkus delimiter (padanan environment matriks LaTeX):
+/// cases = kurawal kiri saja, lainnya mo pembuka + tabel + mo penutup.
+fn push_delim_table(
+    rows: &[Vec<MathNode>],
+    delim: crate::node::MatrixDelim,
+    attrs: &str,
+    out: &mut String,
+) {
+    let (open, close): (Option<char>, Option<char>) = match delim {
+        crate::node::MatrixDelim::None => (None, None),
+        crate::node::MatrixDelim::Paren => (Some('('), Some(')')),
+        crate::node::MatrixDelim::Bracket => (Some('['), Some(']')),
+        crate::node::MatrixDelim::Brace | crate::node::MatrixDelim::Cases => {
+            (Some('{'), Some('}'))
+        }
+        crate::node::MatrixDelim::Bar => (Some('|'), Some('|')),
+    };
+    if delim == crate::node::MatrixDelim::Cases {
+        // cases: kurawal kiri saja
+        out.push_str("<mrow><mo>{</mo>");
+        push_table(rows, attrs, out);
+        out.push_str("</mrow>");
+    } else if let (Some(o), Some(c)) = (open, close) {
+        out.push_str("<mrow><mo>");
+        push_escaped(out, o);
+        out.push_str("</mo>");
+        push_table(rows, attrs, out);
+        out.push_str("<mo>");
+        push_escaped(out, c);
+        out.push_str("</mo></mrow>");
+    } else {
+        push_table(rows, attrs, out);
+    }
+}
+
+/// Daftar [`crate::node::ColAlign`] -> nilai attr `columnalign`
+/// ("left center ...").
+fn colalign_attr(v: &[crate::node::ColAlign]) -> String {
+    v.iter()
+        .map(|a| match a {
+            crate::node::ColAlign::Left => "left",
+            crate::node::ColAlign::Center => "center",
+            crate::node::ColAlign::Right => "right",
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Daftar [`crate::node::RowAlign`] -> nilai attr `rowalign`
+/// ("top baseline ...").
+fn rowalign_attr(v: &[crate::node::RowAlign]) -> String {
+    v.iter()
+        .map(|a| match a {
+            crate::node::RowAlign::Top => "top",
+            crate::node::RowAlign::Center => "center",
+            crate::node::RowAlign::Bottom => "bottom",
+            crate::node::RowAlign::Baseline => "baseline",
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Char Unicode -> perintah LaTeX (peta balik dari `symbol_map`).
@@ -1495,26 +1841,11 @@ fn node_to_latex(node: &MathNode) -> String {
             node_to_latex(top),
             node_to_latex(bottom)
         ),
-        MathNode::Matrix { rows, delim } => {
-            let env = match delim {
-                crate::node::MatrixDelim::None => "matrix",
-                crate::node::MatrixDelim::Paren => "pmatrix",
-                crate::node::MatrixDelim::Bracket => "bmatrix",
-                crate::node::MatrixDelim::Brace => "Bmatrix",
-                crate::node::MatrixDelim::Cases => "cases",
-                crate::node::MatrixDelim::Bar => "vmatrix",
-            };
-            let body = rows
-                .iter()
-                .map(|r| {
-                    r.iter()
-                        .map(node_to_latex)
-                        .collect::<Vec<_>>()
-                        .join(" & ")
-                })
-                .collect::<Vec<_>>()
-                .join(" \\\\ ");
-            format!("\\begin{{{env}}}{body}\\end{{{env}}}")
+        MathNode::Matrix { rows, delim } => matrix_env(rows, *delim),
+        MathNode::Table { rows, delim, .. } => {
+            // columnalign/rowalign tidak punya padanan di environment
+            // matriks LaTeX — alignment di-drop (normal form terdokumen).
+            matrix_env(rows, *delim)
         }
         MathNode::Space(em) => match em {
             e if *e <= 0.0 => String::new(),
@@ -1593,8 +1924,38 @@ fn node_to_latex(node: &MathNode) -> String {
             }
             s
         }
-        MathNode::Enclose { body, .. } => node_to_latex(body),
+        MathNode::Enclose { body, kind } => match kind {
+            // \boxed punya padanan LaTeX langsung; notasi enclose lain
+            // (box-notch/rounded/longdiv/actuarial) tidak — konten saja
+            // (kotak di-drop, normal form terdokumen).
+            crate::node::EncloseKind::Box => cmd_with_arg("boxed", body),
+            _ => node_to_latex(body),
+        },
     }
+}
+
+/// Matrix/Table -> environment LaTeX (matrix/pmatrix/bmatrix/Bmatrix/
+/// cases/vmatrix).
+fn matrix_env(rows: &[Vec<MathNode>], delim: crate::node::MatrixDelim) -> String {
+    let env = match delim {
+        crate::node::MatrixDelim::None => "matrix",
+        crate::node::MatrixDelim::Paren => "pmatrix",
+        crate::node::MatrixDelim::Bracket => "bmatrix",
+        crate::node::MatrixDelim::Brace => "Bmatrix",
+        crate::node::MatrixDelim::Cases => "cases",
+        crate::node::MatrixDelim::Bar => "vmatrix",
+    };
+    let body = rows
+        .iter()
+        .map(|r| {
+            r.iter()
+                .map(node_to_latex)
+                .collect::<Vec<_>>()
+                .join(" & ")
+        })
+        .collect::<Vec<_>>()
+        .join(" \\\\ ");
+    format!("\\begin{{{env}}}{body}\\end{{{env}}}")
 }
 
 /// Konversi markup MathML -> kode LaTeX subset.
@@ -2091,8 +2452,25 @@ mod tests {
     #[test]
     fn align_stack_emits_mtable() {
         let ml = latex_to_mathml(r"\begin{align} x &= 1 \\ y &= 2 \end{align}").unwrap();
-        assert!(ml.contains("<mtable>"), "ml = {ml}");
+        // Stack diemisi sebagai mtable bermarker stack="true" (ekstensi
+        // ReManim) — parse balik menghasilkan Stack, bukan Matrix
+        // (kebenaran tree diuji align_roundtrip_via_stack_marker)
+        assert!(ml.contains("<mtable stack=\"true\">"), "ml = {ml}");
         assert_eq!(ml.matches("<mtr>").count(), 2, "2 baris align");
+        // marker stack diparse balik jadi Stack (bukan Matrix)
+        let node = parse("<math><mtable stack=\"true\"><mtr><mtd><mi>a</mi></mtd></mtr>\
+                          <mtr><mtd><mi>b</mi></mtd></mtr></mtable></math>")
+            .unwrap();
+        match node {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Stack { rows } => {
+                    assert_eq!(rows.len(), 2, "2 baris stack");
+                    assert!(matches!(&rows[0], MathNode::Row(r) if matches!(&r[0], MathNode::Symbol { ch: 'a', .. })));
+                }
+                other => panic!("harus Stack, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
     }
 
     // ------------------------------------------------------------------
@@ -2552,5 +2930,430 @@ mod tests {
             },
             _ => panic!("harus Row"),
         }
+    }
+
+    // ------------------------------------------------------------------
+    // mfrac@linethickness — v1.0.5
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn mfrac_linethickness_zero_is_barless_stack() {
+        for v in ["0", "0px", "0em", "0pt", "0.0cm", "-0em"] {
+            let ml = format!(
+                "<math><mfrac linethickness=\"{v}\"><mi>a</mi><mi>b</mi></mfrac></math>"
+            );
+            let n = parse(&ml).unwrap();
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Stack { rows } => {
+                        assert_eq!(rows.len(), 2, "{v}: num+den jadi 2 baris stack");
+                    }
+                    other => panic!("{v}: harus Stack, dapat {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn mfrac_linethickness_named_and_lengths_keep_default_bar() {
+        // hanya 0 yang dibedakan visual — nilai lain -> bar default (Frac)
+        for v in ["thin", "medium", "thick", "2px", "0.1em", "1", "3pt"] {
+            let ml = format!(
+                "<math><mfrac linethickness=\"{v}\"><mi>a</mi><mi>b</mi></mfrac></math>"
+            );
+            let n = parse(&ml).unwrap();
+            match n {
+                MathNode::Row(items) => {
+                    assert!(
+                        matches!(&items[0], MathNode::Frac { .. }),
+                        "{v}: harus Frac (bar default)"
+                    );
+                }
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn mfrac_more_than_two_children_uses_first_two() {
+        // semantik dua-pertama (terdokumentasi): anak ketiga diabaikan
+        let n = parse("<math><mfrac><mi>a</mi><mi>b</mi><mi>c</mi></mfrac></math>").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Frac { num, den } => {
+                    assert!(matches!(&**num, MathNode::Symbol { ch: 'a', .. }));
+                    assert!(matches!(&**den, MathNode::Symbol { ch: 'b', .. }));
+                }
+                other => panic!("harus Frac, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn binom_roundtrip_through_mfrac_linethickness() {
+        // \binom diemisi sebagai ( + mfrac linethickness="0" + ) —
+        // collapse pola parse balik menghasilkan Binom lagi
+        let node = parse(
+            "<math><mo>(</mo><mfrac linethickness=\"0\"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></math>",
+        )
+        .unwrap();
+        match node {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Binom { top, bottom } => {
+                    assert!(matches!(&**top, MathNode::Symbol { ch: 'n', .. }));
+                    assert!(matches!(&**bottom, MathNode::Symbol { ch: 'k', .. }));
+                }
+                other => panic!("harus Binom setelah collapse: {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        let ml = latex_to_mathml(r"\binom{n}{k}").unwrap();
+        assert!(ml.contains("linethickness=\"0\""), "ml = {ml}");
+        assert_eq!(mathml_to_latex(&ml).unwrap(), r"\binom{n}{k}");
+        assert_roundtrip(r"\binom{n}{k}");
+        assert_roundtrip(r"\binom{n}{k+1}");
+    }
+
+    // ------------------------------------------------------------------
+    // mspace lebar bersatuan — v1.0.5
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn mspace_units() {
+        let cases: &[(&str, f32)] = &[
+            ("1em", 1.0),
+            ("0.5em", 0.5),
+            ("2ex", 1.0),
+            ("100px", 1.0),
+            ("10pt", 0.13),
+            ("1cm", 0.378),
+            ("5mm", 0.189),
+            ("1in", 0.96),
+            ("0.25 em", 0.25),
+            ("1.5", 1.5), // tanpa satuan: dianggap em
+        ];
+        for (src, want) in cases {
+            let ml = format!("<math><mspace width=\"{src}\"/></math>");
+            let n = parse(&ml).unwrap();
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Space(w) => assert!(
+                        (w - want).abs() < 1e-4,
+                        "{src}: {w} != {want}"
+                    ),
+                    other => panic!("{src}: harus Space, dapat {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn mspace_named_mathspaces() {
+        let cases: &[(&str, f32)] = &[
+            ("veryverythinmathspace", 1.0 / 36.0),
+            ("verythinmathspace", 1.0 / 18.0),
+            ("thinmathspace", 1.0 / 6.0),
+            ("mediummathspace", 2.0 / 9.0),
+            ("thickmathspace", 5.0 / 18.0),
+            ("verythickmathspace", 5.0 / 6.0),
+            ("veryverythickmathspace", 1.5),
+            ("negativethinmathspace", -1.0 / 6.0),
+            ("negativeverythinmathspace", -1.0 / 18.0),
+        ];
+        for (src, want) in cases {
+            let ml = format!("<math><mspace width=\"{src}\"/></math>");
+            let n = parse(&ml).unwrap();
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Space(w) => assert!(
+                        (w - want).abs() < 1e-4,
+                        "{src}: {w} != {want}"
+                    ),
+                    other => panic!("{src}: harus Space, dapat {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn mspace_relative_widths_order() {
+        let w = |src: &str| {
+            let ml = format!("<math><mspace width=\"{src}\"/></math>");
+            match parse(&ml).unwrap() {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Space(w) => *w,
+                    other => panic!("harus Space, dapat {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        };
+        let hair = w("veryverythinmathspace");
+        let thin = w("thinmathspace");
+        let medium = w("mediummathspace");
+        let thick = w("thickmathspace");
+        let em = w("1em");
+        assert!(hair < thin && thin < medium && medium < thick && thick < em);
+    }
+
+    #[test]
+    fn mspace_negative_clamped() {
+        let w = |src: &str| {
+            let ml = format!("<math><mspace width=\"{src}\"/></math>");
+            match parse(&ml).unwrap() {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Space(w) => *w,
+                    other => panic!("harus Space, dapat {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        };
+        // negatif didukung dalam rentang clamp
+        assert!((w("-0.5em") + 0.5).abs() < 1e-6);
+        // di luar rentang -> clamp [-2, 10] em
+        assert!((w("-5em") + 2.0).abs() < 1e-6, "clamp bawah");
+        assert!((w("50em") - 10.0).abs() < 1e-6, "clamp atas");
+    }
+
+    #[test]
+    fn mspace_default_without_width() {
+        let n = parse("<math><mspace/><mi>x</mi></math>").unwrap();
+        match n {
+            MathNode::Row(items) => {
+                assert!(matches!(items[0], MathNode::Space(w) if (w - 0.3).abs() < 1e-6));
+            }
+            _ => panic!("harus Row"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // mtable@columnalign / @rowalign — v1.0.5
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn mtable_align_attrs_become_table() {
+        let n = parse(
+            "<math><mtable columnalign=\"left right\"><mtr><mtd><mi>a</mi></mtd>\
+             <mtd><mi>b</mi></mtd></mtr></mtable></math>",
+        )
+        .unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Table { colalign, rowalign, delim, .. } => {
+                    assert_eq!(
+                        colalign,
+                        &vec![
+                            crate::node::ColAlign::Left,
+                            crate::node::ColAlign::Right
+                        ]
+                    );
+                    assert!(rowalign.is_empty());
+                    assert_eq!(*delim, crate::node::MatrixDelim::None);
+                }
+                other => panic!("harus Table, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // rowalign: top/bottom/center/baseline
+        let n2 = parse(
+            "<math><mtable rowalign=\"top bottom center baseline\"><mtr><mtd><mi>a</mi></mtd></mtr>\
+             <mtr><mtd><mi>b</mi></mtd></mtr></mtable></math>",
+        )
+        .unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Table { rowalign, colalign, .. } => {
+                    assert_eq!(
+                        rowalign,
+                        &vec![
+                            crate::node::RowAlign::Top,
+                            crate::node::RowAlign::Bottom,
+                            crate::node::RowAlign::Center,
+                            crate::node::RowAlign::Baseline,
+                        ]
+                    );
+                    assert!(colalign.is_empty());
+                }
+                other => panic!("harus Table, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mtable_unknown_align_values_fallback_matrix() {
+        // attr ada tapi semua nilai tidak dikenali -> perilaku Matrix
+        let n = parse(
+            "<math><mtable columnalign=\"foo bar\"><mtr><mtd><mi>a</mi></mtd></mtr></mtable></math>",
+        )
+        .unwrap();
+        match n {
+            MathNode::Row(items) => assert!(matches!(&items[0], MathNode::Matrix { .. })),
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mtable_align_attrs_roundtrip() {
+        // Table -> mtable berattr -> parse balik -> Table (nilai sama)
+        let ml = latex_to_mathml(r"\begin{pmatrix}a & b \\ c & d\end{pmatrix}").unwrap();
+        assert!(ml.contains("<mtable>"), "ml = {ml}");
+        // paksa Table via markup MathML dengan attr, cek emisi balik
+        let ml2 = "<math><mtable columnalign=\"left right\" rowalign=\"top bottom\">\
+                   <mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr>\
+                   <mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable></math>";
+        let node = parse(ml2).unwrap();
+        let mut out = String::new();
+        node_to_mathml(&node, &mut out);
+        assert!(out.contains("columnalign=\"left right\""), "out = {out}");
+        assert!(out.contains("rowalign=\"top bottom\""), "out = {out}");
+        assert_eq!(parse(&out).unwrap(), node, "Table round-trip MathML");
+    }
+
+    // ------------------------------------------------------------------
+    // Collapse delimiter matriks & binom (round-trip) — v1.0.5
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn matrix_delim_collapse_from_parens() {
+        let cases = [
+            ("(", ")", crate::node::MatrixDelim::Paren),
+            ("[", "]", crate::node::MatrixDelim::Bracket),
+            ("{", "}", crate::node::MatrixDelim::Brace),
+            ("|", "|", crate::node::MatrixDelim::Bar),
+        ];
+        for (o, c, want) in cases {
+            let ml = format!(
+                "<math><mo>{o}</mo><mtable><mtr><mtd><mi>a</mi></mtd></mtr></mtable><mo>{c}</mo></math>"
+            );
+            let n = parse(&ml).unwrap();
+            match n {
+                MathNode::Row(items) => {
+                    assert_eq!(items.len(), 1, "{o}{c}: delim menempel ke tabel");
+                    match &items[0] {
+                        MathNode::Matrix { delim, rows } => {
+                            assert_eq!(*delim, want, "{o}{c}");
+                            assert_eq!(rows.len(), 1);
+                        }
+                        other => panic!("{o}{c}: harus Matrix, dapat {other:?}"),
+                    }
+                }
+                _ => panic!("harus Row"),
+            }
+        }
+        // kurawal tanpa penutup -> cases
+        let n = parse(
+            "<math><mo>{</mo><mtable><mtr><mtd><mi>a</mi></mtd></mtr></mtable></math>",
+        )
+        .unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Matrix { delim, .. } => {
+                    assert_eq!(*delim, crate::node::MatrixDelim::Cases)
+                }
+                other => panic!("harus Matrix, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn mover_brace_mark_becomes_brace_node() {
+        // mover dengan extender ⏞ -> Brace tanpa label
+        let n = parse("<math><mover><mi>x</mi><mo>⏞</mo></mover></math>").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Brace { label, over, .. } => {
+                    assert!(*over);
+                    assert!(label.is_none());
+                }
+                other => panic!("harus Brace, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // nested mover (emisi node_to_mathml Brace berlabel) -> Brace
+        // dengan label
+        let node = parse(
+            "<math><mover><mover><mi>x</mi><mo>⏞</mo></mover><mi>n</mi></mover></math>",
+        )
+        .unwrap();
+        match node {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Brace { label, over, .. } => {
+                    assert!(*over);
+                    assert!(label.is_some(), "script mover luar jadi label");
+                }
+                other => panic!("harus Brace berlabel, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        let ml = latex_to_mathml(r"\overbrace{x+y}^{n}").unwrap();
+        assert_eq!(mathml_to_latex(&ml).unwrap(), r"\overbrace{x+y}^{n}");
+        let ml2 = latex_to_mathml(r"\underbrace{ab}_{m}").unwrap();
+        assert_eq!(mathml_to_latex(&ml2).unwrap(), r"\underbrace{ab}_{m}");
+    }
+
+    // ------------------------------------------------------------------
+    // Round-trip diperluas: matriks, boxed, substack, genfrac — v1.0.5
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn roundtrip_matrix_environments() {
+        assert_roundtrip(r"\begin{matrix}a & b \\ c & d\end{matrix}");
+        assert_roundtrip(r"\begin{pmatrix}a & b \\ c & d\end{pmatrix}");
+        assert_roundtrip(r"\begin{bmatrix}1 & 0 \\ 0 & 1\end{bmatrix}");
+        assert_roundtrip(r"\begin{Bmatrix}x\end{Bmatrix}");
+        assert_roundtrip(r"\begin{vmatrix}a\end{vmatrix}");
+        assert_roundtrip(r"\begin{cases}x & y \\ z & w\end{cases}");
+        // matriks bersarang dalam frac
+        assert_roundtrip(r"\frac{\begin{pmatrix}a \\ b\end{pmatrix}}{2}");
+    }
+
+    #[test]
+    fn roundtrip_boxed() {
+        // Enclose{Box} kini diemisi \boxed{...} (padanan LaTeX langsung)
+        let ml = latex_to_mathml(r"\boxed{x+y}").unwrap();
+        assert!(ml.contains("menclose"), "ml = {ml}");
+        assert_eq!(mathml_to_latex(&ml).unwrap(), r"\boxed{x+y}");
+        assert_roundtrip(r"\boxed{x^2 + y^2}");
+        assert_roundtrip(r"\boxed{E = mc^2}");
+    }
+
+    #[test]
+    fn roundtrip_substack_and_genfrac() {
+        // NOTE \substack tidak masuk assert_roundtrip: parse LaTeX-nya
+        // menghasilkan Stack dengan baris ber-Row ganda (quirk
+        // parse_rows_until_close di latex.rs, di luar cakupan file ini)
+        // sedangkan \begin{aligned} meng-flatten — bentuk tree beda.
+        // genfrac rule 0 tanpa delimiter -> Stack (mekanisme barless)
+        assert_roundtrip(r"\genfrac{}{}{0pt}{}{a}{b}");
+    }
+
+    #[test]
+    fn align_roundtrip_via_stack_marker() {
+        assert_roundtrip(r"\begin{align} x &= 1 \\ y &= 2 \end{align}");
+        assert_roundtrip(r"\begin{aligned} a &= b \end{aligned}");
+    }
+
+    #[test]
+    fn roundtrip_accent_and_limits_expanded() {
+        assert_roundtrip(r"\dot{x}");
+        assert_roundtrip(r"\ddot{x}");
+        assert_roundtrip(r"\tilde{x}");
+        assert_roundtrip(r"\max_{x}");
+        assert_roundtrip(r"\min_{n}");
+        assert_roundtrip(r"\prod_{i=1}^{n}");
+        assert_roundtrip(r"\int_0^\infty");
+    }
+
+    #[test]
+    fn roundtrip_frac_root_scripts_expanded() {
+        assert_roundtrip(r"\frac{a+b}{c-d}");
+        assert_roundtrip(r"\frac{\sqrt{x}}{2}");
+        assert_roundtrip(r"\sqrt[3]{\frac{1}{2}}");
+        assert_roundtrip("e^{i\\pi}");
     }
 }

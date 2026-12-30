@@ -237,6 +237,8 @@ const MATH_ONLY_COMMANDS: &[&str] = &[
     "right", "sum", "prod", "coprod", "int", "iint", "iiint", "oint", "bigcup", "bigcap",
     "bigoplus", "bigotimes", "bigvee", "bigwedge", "bigodot", "biguplus", "bigsqcup", "lim",
     "max", "min", "sup", "inf", "boxed", "pmod", "bmod",
+    // --- perintah struktural baru v1.0.5 ---
+    "genfrac", "xrightarrow", "xleftarrow", "smash",
 ];
 
 /// Validasi ketat gaya KaTeX: source harus parse bersih TANPA warning
@@ -648,5 +650,52 @@ mod tests {
         assert_eq!(err.command.as_deref(), Some("boxed"));
         let err2 = validate_katex(r"\text{a \pmod{2}}").unwrap_err();
         assert_eq!(err2.kind, KaTeXErrorKind::MathModeOnly, "err2 = {err2}");
+    }
+
+    // ------------------------------------------------------------------
+    // Perintah struktural v1.0.5: genfrac / xrightarrow / xleftarrow /
+    // smash lewat jalur KaTeX
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn validate_accepts_genfrac_xarrow_smash() {
+        for src in [
+            r"\genfrac{(}{)}{0pt}{0}{a}{b}",
+            r"\genfrac{}{}{}{}{1}{2}",
+            r"A \xrightarrow{f} B",
+            r"A \xrightarrow[k]{f} B",
+            r"\xleftarrow[g]{f}",
+            r"\xrightarrow[]{}",
+            r"\smash{x^2}",
+            r"\smash[tb]{a + b}",
+        ] {
+            assert!(validate_katex(src).is_ok(), "harus valid: {src}");
+            let (_, warns) = parse_with_warnings(src).unwrap();
+            assert!(warns.is_empty(), "tanpa warning: {src}");
+        }
+    }
+
+    #[test]
+    fn validate_genfrac_xarrow_smash_math_only() {
+        for (src, cmd) in [
+            (r"\text{a \genfrac{}{}{0pt}{}{b}{c}}", "genfrac"),
+            (r"\text{a \xrightarrow{f}}", "xrightarrow"),
+            (r"\text{a \xleftarrow{f}}", "xleftarrow"),
+            (r"\text{a \smash{b}}", "smash"),
+        ] {
+            let err = validate_katex(src).unwrap_err();
+            assert_eq!(err.kind, KaTeXErrorKind::MathModeOnly, "{src}: {err}");
+            assert_eq!(err.command.as_deref(), Some(cmd));
+        }
+    }
+
+    #[test]
+    fn xarrow_optional_arg_grammar_not_misclassified() {
+        // grammar [..]{..} tidak boleh tersangkut pengecekan delimiter /
+        // unterminated group — argumen hilang = InvalidArgument
+        let err = validate_katex(r"\xrightarrow").unwrap_err();
+        assert_eq!(err.kind, KaTeXErrorKind::InvalidArgument, "err = {err}");
+        let err2 = validate_katex(r"\genfrac{[}{]}{0pt}").unwrap_err();
+        assert_eq!(err2.kind, KaTeXErrorKind::InvalidArgument, "err2 = {err2}");
     }
 }

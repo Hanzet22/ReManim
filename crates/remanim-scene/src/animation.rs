@@ -13,6 +13,10 @@
 //! - Animasi overlay ([`Animation::Flash`], [`Animation::FocusOn`],
 //!   [`Animation::Circumscribe`]) menghasilkan mobjects sementara yang
 //!   digambar di atas scene tanpa mengubah mobjects persisten.
+//! - Animasi tracker ([`Animation::ChangingDecimal`],
+//!   [`Animation::ChangeDecimalToValue`]) membangun ulang konten mobject
+//!   angka tiap frame via penyedia konten [`ContentFn`] — mobject baru
+//!   diposisikan ke center lama dan menyalin style target.
 
 use remanim_core::align::align_data;
 use remanim_core::bezier::CubicBezier;
@@ -25,6 +29,19 @@ use crate::camera::SceneCamera;
 
 /// Fungsi easing animasi.
 pub type RateFn = fn(f32) -> f32;
+
+/// Fungsi nilai tracker (padanan `number_update_func`
+/// [`Animation::ChangingDecimal`]): progress animasi yang sudah
+/// melewati rate function (0..1) -> nilai yang ditampilkan.
+pub type ValueFn = fn(f64) -> f64;
+
+/// Penyedia konten: string tampilan -> mobject. Padanan re-render
+/// `DecimalNumber.set_value` Manim — karena `VMobject` murni geometri
+/// (tanpa state teks) dan crate scene tidak bergantung pada
+/// remanim-math, renderer teks disuplai pemanggil. Dipanggil tiap frame
+/// oleh [`Animation::ChangingDecimal`] / [`Animation::ChangeDecimalToValue`];
+/// hasilnya diposisikan ke center lama dan menyalin style target.
+pub type ContentFn = fn(&str) -> VMobject;
 
 /// Target animasi: merujuk mobject berdasarkan index di scene.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -245,6 +262,39 @@ pub enum Animation {
         duration: f32,
         rate_fn: RateFn,
     },
+    /// Padanan `ChangingDecimal`: isi mobject angka (DecimalNumber)
+    /// dibangun ulang tiap frame dari fungsi nilai tracker — nilai
+    /// `value_fn(progress)` diformat `num_decimal_places` angka di
+    /// belakang koma lalu di-render via [`ContentFn`].
+    ChangingDecimal {
+        target: Target,
+        /// Fungsi nilai: progress ter-ease (0..1) -> nilai tracker.
+        value_fn: ValueFn,
+        /// Penyedia konten: string terformat -> mobject.
+        content_fn: ContentFn,
+        /// Jumlah angka di belakang koma (padanan
+        /// `num_decimal_places`).
+        num_decimal_places: usize,
+        duration: f32,
+        rate_fn: RateFn,
+    },
+    /// Padanan `ChangeDecimalToValue`: nilai tampilan di-tween dari
+    /// `from_value` (nilai saat animasi dibangun) ke `to_value`
+    /// secara linier atas progress ter-ease; pada p=1 nilai target
+    /// persis tercapai (tanpa drift floating-point).
+    ChangeDecimalToValue {
+        target: Target,
+        /// Nilai tampilan saat animasi mulai.
+        from_value: f64,
+        /// Nilai tampilan saat animasi selesai.
+        to_value: f64,
+        /// Penyedia konten: string terformat -> mobject.
+        content_fn: ContentFn,
+        /// Jumlah angka di belakang koma.
+        num_decimal_places: usize,
+        duration: f32,
+        rate_fn: RateFn,
+    },
     // ---- camera ----
     /// Padanan `MoveCamera(scene, camera)` / `self.camera.animate`:
     /// interpolasi zoom/pan/theta/phi kamera scene selama run_time.
@@ -353,6 +403,8 @@ impl Animation {
             | Animation::ApplyMatrix { duration, .. }
             | Animation::MoveAlongPath { duration, .. }
             | Animation::WiggleOutThenIn { duration, .. }
+            | Animation::ChangingDecimal { duration, .. }
+            | Animation::ChangeDecimalToValue { duration, .. }
             | Animation::MoveCamera { duration, .. }
             | Animation::Flash { duration, .. }
             | Animation::FocusOn { duration, .. }
@@ -427,6 +479,8 @@ impl Animation {
             | Animation::ApplyMatrix { duration: d, rate_fn: r, .. }
             | Animation::MoveAlongPath { duration: d, rate_fn: r, .. }
             | Animation::WiggleOutThenIn { duration: d, rate_fn: r, .. }
+            | Animation::ChangingDecimal { duration: d, rate_fn: r, .. }
+            | Animation::ChangeDecimalToValue { duration: d, rate_fn: r, .. }
             | Animation::MoveCamera { duration: d, rate_fn: r, .. } => {
                 *d = duration;
                 *r = rate_fn;
@@ -476,7 +530,9 @@ impl Animation {
             | Animation::FadeTransform { target, .. }
             | Animation::ApplyMatrix { target, .. }
             | Animation::MoveAlongPath { target, .. }
-            | Animation::WiggleOutThenIn { target, .. } => Some(indices_of(*target, count)),
+            | Animation::WiggleOutThenIn { target, .. }
+            | Animation::ChangingDecimal { target, .. }
+            | Animation::ChangeDecimalToValue { target, .. } => Some(indices_of(*target, count)),
             Animation::Group { .. } => None, // diekspansi di compile_timeline
         }
     }
@@ -688,6 +744,8 @@ pub fn animation_rate(a: &Animation) -> RateFn {
         | Animation::ApplyMatrix { rate_fn, .. }
         | Animation::MoveAlongPath { rate_fn, .. }
         | Animation::WiggleOutThenIn { rate_fn, .. }
+        | Animation::ChangingDecimal { rate_fn, .. }
+        | Animation::ChangeDecimalToValue { rate_fn, .. }
         | Animation::MoveCamera { rate_fn, .. } => *rate_fn,
         Animation::Flash { .. } | Animation::FocusOn { .. } | Animation::Circumscribe { .. } => {
             rate_functions::linear
@@ -702,6 +760,43 @@ fn lerp_style(out: &mut VMobject, from: &VMobject, to: &VMobject, t: f32) {
     out.fill_opacity = from.fill_opacity + (to.fill_opacity - from.fill_opacity) * t;
     out.stroke_opacity = from.stroke_opacity + (to.stroke_opacity - from.stroke_opacity) * t;
     out.stroke_width = from.stroke_width + (to.stroke_width - from.stroke_width) * t;
+}
+
+/// Salin style (warna/opacity/width) dari `src` ke seluruh family
+/// `out` — konten baru mewarisi tampilan mobject lama.
+fn copy_style_family(out: &mut VMobject, src: &VMobject) {
+    out.stroke_color = src.stroke_color;
+    out.fill_color = src.fill_color;
+    out.stroke_opacity = src.stroke_opacity;
+    out.fill_opacity = src.fill_opacity;
+    out.stroke_width = src.stroke_width;
+    for sub in &mut out.submobjects {
+        copy_style_family(sub, src);
+    }
+}
+
+/// Bangun ulang konten mobject angka pada suatu nilai (padanan
+/// `DecimalNumber.set_value` Manim): string terformat di-render via
+/// `content_fn`, lalu diposisikan ke center mobject lama dan menyalin
+/// style-nya — posisi & gaya tetap, isi berganti.
+fn decimal_frame(
+    m: &VMobject,
+    content_fn: ContentFn,
+    value: f64,
+    num_decimal_places: usize,
+) -> VMobject {
+    let mut text = format!("{:.*}", num_decimal_places, value);
+    // Padanan guard Manim: nilai ter-round nol tidak boleh bertanda
+    // minus ("-0.00" -> "0.00").
+    if let Some(rest) = text.strip_prefix('-') {
+        if rest.chars().all(|c| c == '0' || c == '.') {
+            text.remove(0);
+        }
+    }
+    let mut out = content_fn(&text);
+    out.move_to(m.center());
+    copy_style_family(&mut out, m);
+    out
 }
 
 impl Animation {
@@ -994,6 +1089,33 @@ impl Animation {
                 let mut out = m.mapped(|pt| c + (pt - c) * f);
                 out.rotate_about_center(*rotation_angle * w);
                 out
+            }
+            Animation::ChangingDecimal {
+                value_fn,
+                content_fn,
+                num_decimal_places,
+                ..
+            } => {
+                // nilai tracker pada progress ter-ease -> konten baru
+                let value = value_fn(p as f64);
+                decimal_frame(m, *content_fn, value, *num_decimal_places)
+            }
+            Animation::ChangeDecimalToValue {
+                from_value,
+                to_value,
+                content_fn,
+                num_decimal_places,
+                ..
+            } => {
+                // p >= 1: tepat nilai target (guard drift floating
+                // point); di dalam: interpolasi linier atas progress
+                // ter-ease.
+                let value = if p >= 1.0 {
+                    *to_value
+                } else {
+                    from_value + (to_value - from_value) * p as f64
+                };
+                decimal_frame(m, *content_fn, value, *num_decimal_places)
             }
             Animation::MoveCamera { .. } => m.clone(),
             Animation::Flash { .. }
@@ -1346,6 +1468,85 @@ pub mod builders {
         }
     }
 
+    /// Padanan `ChangingDecimal(mobj, number_update_func)`: isi mobject
+    /// angka dibangun ulang tiap frame dari `value_fn` (progress
+    /// ter-ease 0..1 -> nilai), diformat `num_decimal_places` angka di
+    /// belakang koma dan di-render via `content_fn`. Duration 1.0.
+    pub fn changing_decimal(
+        target: usize,
+        value_fn: ValueFn,
+        content_fn: ContentFn,
+        num_decimal_places: usize,
+    ) -> Animation {
+        Animation::ChangingDecimal {
+            target: Target::Index(target),
+            value_fn,
+            content_fn,
+            num_decimal_places,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Varian [`changing_decimal`] dengan durasi eksplisit.
+    pub fn changing_decimal_with(
+        target: usize,
+        value_fn: ValueFn,
+        content_fn: ContentFn,
+        num_decimal_places: usize,
+        duration: f32,
+    ) -> Animation {
+        Animation::ChangingDecimal {
+            target: Target::Index(target),
+            value_fn,
+            content_fn,
+            num_decimal_places,
+            duration,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Padanan `ChangeDecimalToValue(mobj, target_value)`: nilai
+    /// tampilan di-tween dari `from_value` ke `to_value`; pada p=1
+    /// nilai target persis tercapai. Duration 1.0.
+    pub fn change_decimal_to_value(
+        target: usize,
+        from_value: f64,
+        to_value: f64,
+        content_fn: ContentFn,
+        num_decimal_places: usize,
+    ) -> Animation {
+        Animation::ChangeDecimalToValue {
+            target: Target::Index(target),
+            from_value,
+            to_value,
+            content_fn,
+            num_decimal_places,
+            duration: T,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
+    /// Varian [`change_decimal_to_value`] dengan durasi eksplisit.
+    pub fn change_decimal_to_value_with(
+        target: usize,
+        from_value: f64,
+        to_value: f64,
+        content_fn: ContentFn,
+        num_decimal_places: usize,
+        duration: f32,
+    ) -> Animation {
+        Animation::ChangeDecimalToValue {
+            target: Target::Index(target),
+            from_value,
+            to_value,
+            content_fn,
+            num_decimal_places,
+            duration,
+            rate_fn: rate_functions::smooth,
+        }
+    }
+
     /// Padanan `MoveCamera(scene, camera)` — interpolasi kamera scene.
     pub fn move_camera(target: SceneCamera, duration: f32) -> Animation {
         Animation::MoveCamera {
@@ -1414,6 +1615,17 @@ pub mod builders {
             lag_ratio,
             duration: 0.0,
         }
+    }
+
+    /// Padanan `LaggedStartMap(anim_fn, group, lag_ratio)`: map satu
+    /// builder animasi atas sekeluarga index mobject scene — diperluas
+    /// menjadi [`GroupKind::LaggedStart`] dengan animasi per-child
+    /// (`base(index)` untuk setiap index di `family`, mengikuti urutan).
+    pub fn lagged_start_map<F>(base: F, family: &[usize], lag_ratio: f32) -> Animation
+    where
+        F: Fn(usize) -> Animation,
+    {
+        lagged_start(family.iter().copied().map(base).collect(), lag_ratio)
     }
 }
 
@@ -2202,5 +2414,246 @@ mod tests {
         );
         let wait = Animation::Wait { duration: 1.0 }.with_timing(7.0, rate_functions::smooth);
         assert!((wait.duration() - 7.0).abs() < 1e-6);
+    }
+
+    // ------------------------------------------------------------------
+    // Animasi tracker: ChangingDecimal / ChangeDecimalToValue +
+    // LaggedStartMap
+    // ------------------------------------------------------------------
+
+    thread_local! {
+        /// Log string yang di-render penyedia konten uji (per-thread,
+        /// aman untuk test paralel).
+        static CONTENT_LOG: std::cell::RefCell<Vec<String>> =
+            std::cell::RefCell::new(Vec::new());
+    }
+
+    /// Penyedia konten uji: catat string yang dirender, lalu bangun
+    /// mobject berisi satu garis per karakter (mudah dihitung ulang).
+    fn logged_glyphs(s: &str) -> VMobject {
+        CONTENT_LOG.with(|log| log.borrow_mut().push(s.to_string()));
+        let mut parts = Vec::new();
+        for k in 0..s.chars().count() {
+            parts.push(line(
+                Point3D::new(k as f32 * 0.5, 0.0, 0.0),
+                Point3D::new(k as f32 * 0.5 + 0.3, 0.0, 0.0),
+            ));
+        }
+        VMobject::vgroup(parts)
+    }
+
+    fn logged_strings() -> Vec<String> {
+        CONTENT_LOG.with(|log| log.borrow().clone())
+    }
+
+    fn clear_logged_strings() {
+        CONTENT_LOG.with(|log| log.borrow_mut().clear());
+    }
+
+    #[test]
+    fn changing_decimal_renders_tracker_value_each_frame() {
+        // mobject "desimal": square jadi wadah posisi & style lama.
+        let mut decimal = square(2.0);
+        decimal.stroke_color = Rgba::RED;
+        decimal.fill_opacity = 0.0;
+        let anims = vec![builders::changing_decimal(
+            0,
+            |p| 3.14159 * p as f64,
+            logged_glyphs,
+            2,
+        )];
+        let entries = compile_timeline(&[decimal.clone()], &anims);
+        assert_eq!(entries.len(), 1, "leaf tetap leaf");
+
+        // t=0: nilai 0 -> "0.00" (4 karakter -> 4 garis)
+        clear_logged_strings();
+        let f0 = build_frame(&[decimal.clone()], &entries, 0.0);
+        assert_eq!(logged_strings(), vec!["0.00".to_string()]);
+        assert_eq!(
+            f0.mobjects[0].family_curve_count(),
+            4,
+            "satu garis per karakter"
+        );
+        assert!(
+            approx_pt(f0.mobjects[0].center(), decimal.center()),
+            "posisi mobject dipertahankan"
+        );
+
+        // t=0.5: nilai = 3.14159 * smooth(0.5) -> format 2 desimal
+        clear_logged_strings();
+        let _ = build_frame(&[decimal.clone()], &entries, 0.5);
+        let want_mid = format!("{:.2}", 3.14159 * rate_functions::smooth(0.5) as f64);
+        assert_eq!(logged_strings(), vec![want_mid]);
+
+        // t=1: nilai penuh -> "3.14", style mengikuti mobject lama
+        clear_logged_strings();
+        let f1 = build_frame(&[decimal.clone()], &entries, 1.0);
+        assert_eq!(logged_strings(), vec!["3.14".to_string()]);
+        assert_eq!(f1.mobjects[0].stroke_color, Rgba::RED);
+        assert!(f1.mobjects[0].fill_opacity < 0.01, "fill opacity disalin");
+    }
+
+    #[test]
+    fn changing_decimal_format_avoids_negative_zero() {
+        let decimal = square(2.0);
+        let anims = vec![builders::changing_decimal(0, |_| -0.0001, logged_glyphs, 2)];
+        let entries = compile_timeline(&[decimal.clone()], &anims);
+        clear_logged_strings();
+        let _ = build_frame(&[decimal.clone()], &entries, 0.5);
+        assert_eq!(
+            logged_strings(),
+            vec!["0.00".to_string()],
+            "nilai ter-round nol tanpa tanda minus"
+        );
+        // nilai negatif sungguhan tetap bertanda
+        let anims = vec![builders::changing_decimal(0, |_| -1.5, logged_glyphs, 1)];
+        let entries = compile_timeline(&[decimal.clone()], &anims);
+        clear_logged_strings();
+        let _ = build_frame(&[decimal.clone()], &entries, 0.5);
+        assert_eq!(logged_strings(), vec!["-1.5".to_string()]);
+    }
+
+    #[test]
+    fn change_decimal_to_value_tweens_and_hits_target_exactly() {
+        let decimal = square(2.0);
+        let anims = vec![builders::change_decimal_to_value(
+            0,
+            1.0,
+            7.5,
+            logged_glyphs,
+            1,
+        )];
+        let entries = compile_timeline(&[decimal.clone()], &anims);
+
+        // p=0: nilai awal
+        clear_logged_strings();
+        let _ = build_frame(&[decimal.clone()], &entries, 0.0);
+        assert_eq!(logged_strings(), vec!["1.0".to_string()]);
+
+        // p=0.5: interpolasi linier atas progress ter-ease
+        clear_logged_strings();
+        let _ = build_frame(&[decimal.clone()], &entries, 0.5);
+        let mid = 1.0 + (7.5 - 1.0) * rate_functions::smooth(0.5) as f64;
+        assert_eq!(logged_strings(), vec![format!("{:.1}", mid)]);
+
+        // p=1: tepat nilai target
+        clear_logged_strings();
+        let _ = build_frame(&[decimal.clone()], &entries, 1.0);
+        assert_eq!(logged_strings(), vec!["7.5".to_string()]);
+
+        // presisi tinggi: p=1 memberikan string target persis (anti
+        // drift floating-point)
+        let anims = vec![builders::change_decimal_to_value(
+            0,
+            0.1,
+            0.3,
+            logged_glyphs,
+            6,
+        )];
+        let entries = compile_timeline(&[decimal.clone()], &anims);
+        clear_logged_strings();
+        let _ = build_frame(&[decimal.clone()], &entries, 1.0);
+        assert_eq!(logged_strings(), vec!["0.300000".to_string()]);
+    }
+
+    #[test]
+    fn decimal_anims_not_started_do_not_touch_state() {
+        // regresi pattern lama: animasi yang belum mulai tidak
+        // menyentuh mobject & tidak memanggil penyedia konten.
+        let decimal = square(2.0);
+        let anims = vec![
+            builders::wait(1.0),
+            builders::changing_decimal(0, |p| 10.0 * p as f64, logged_glyphs, 0),
+            builders::change_decimal_to_value(0, 0.0, 99.0, logged_glyphs, 0),
+        ];
+        let entries = compile_timeline(&[decimal.clone()], &anims);
+        clear_logged_strings();
+        let f = build_frame(&[decimal.clone()], &entries, 0.5); // semua belum mulai
+        assert!(
+            logged_strings().is_empty(),
+            "content_fn tidak dipanggil sebelum animasi mulai"
+        );
+        assert_eq!(
+            f.mobjects[0].family_curve_count(),
+            decimal.family_curve_count(),
+            "konten asli utuh"
+        );
+    }
+
+    #[test]
+    fn lagged_start_map_matches_lagged_start_timeline() {
+        let mapped = builders::lagged_start_map(|i| builders::fade_in(i), &[0, 1, 2], 0.5);
+        let manual = builders::lagged_start(
+            vec![
+                builders::fade_in(0),
+                builders::fade_in(1),
+                builders::fade_in(2),
+            ],
+            0.5,
+        );
+        assert!(
+            (mapped.total_duration() - manual.total_duration()).abs() < 1e-5,
+            "total durasi sama dengan LaggedStart manual"
+        );
+        let l0 = line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0));
+        let l1 = line(Point3D::new(2.0, 0.0, 0.0), Point3D::new(3.0, 0.0, 0.0));
+        let l2 = line(Point3D::new(4.0, 0.0, 0.0), Point3D::new(5.0, 0.0, 0.0));
+        let initial = [l0.clone(), l1.clone(), l2.clone()];
+        let e1 = compile_timeline(&initial, &[mapped]);
+        let e2 = compile_timeline(&initial, &[manual]);
+        assert_eq!(e1.len(), 3);
+        for (a, b) in e1.iter().zip(&e2) {
+            assert!((a.start - b.start).abs() < 1e-5, "jendela mulai sama");
+            assert!((a.duration - b.duration).abs() < 1e-5, "durasi sama");
+        }
+        // matematika lag: total = 1*(1+2*0.5) = 2.0, sub = 2/2 = 1.0
+        // -> mulai 0, 0.5, 1.0
+        assert!((e1[0].start - 0.0).abs() < 1e-5);
+        assert!((e1[1].start - 0.5).abs() < 1e-5);
+        assert!((e1[2].start - 1.0).abs() < 1e-5);
+        // urutan target mengikuti urutan family
+        let idxs: Vec<usize> = e1
+            .iter()
+            .map(|e| match &e.anim {
+                Animation::FadeIn {
+                    target: Target::Index(i),
+                    ..
+                } => *i,
+                other => panic!("varian salah: {other:?}"),
+            })
+            .collect();
+        assert_eq!(idxs, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn lagged_start_map_nested_in_succession_expands() {
+        let group = builders::succession(vec![
+            builders::fade_in(0),
+            builders::lagged_start_map(|i| builders::fade_in(i), &[1, 2], 0.5),
+        ]);
+        // 1.0 (fade) + 1.5 (lagged: sub=1.0, lag=0.5)
+        assert!((group.total_duration() - 2.5).abs() < 1e-5);
+        let l0 = line(Point3D::ZERO, Point3D::new(1.0, 0.0, 0.0));
+        let l1 = line(Point3D::new(2.0, 0.0, 0.0), Point3D::new(3.0, 0.0, 0.0));
+        let l2 = line(Point3D::new(4.0, 0.0, 0.0), Point3D::new(5.0, 0.0, 0.0));
+        let entries = compile_timeline(&[l0, l1, l2], &[group]);
+        assert_eq!(entries.len(), 3, "nested group ikut diekspansi");
+        // fade_in(0): jendela [0, 1]
+        assert!((entries[0].start - 0.0).abs() < 1e-5);
+        assert!((entries[0].duration - 1.0).abs() < 1e-5);
+        // nested lagged (slice 1.5s): sub = 1.5/(1+0.5) = 1.0
+        // -> mulai 1.0 dan 1.5
+        assert!((entries[1].start - 1.0).abs() < 1e-5);
+        assert!((entries[1].duration - 1.0).abs() < 1e-5);
+        assert!((entries[2].start - 1.5).abs() < 1e-5);
+        assert!((entries[2].duration - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn lagged_start_map_empty_family_is_noop() {
+        let group = builders::lagged_start_map(|i| builders::fade_in(i), &[], 0.5);
+        assert!((group.total_duration() - 0.0).abs() < 1e-6);
+        let entries = compile_timeline(&[square(2.0)], &[group]);
+        assert!(entries.is_empty(), "keluarga kosong -> tanpa entri");
     }
 }

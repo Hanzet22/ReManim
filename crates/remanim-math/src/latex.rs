@@ -23,6 +23,12 @@
 //! - `\text \mathbb \mathcal \Bbb \boldsymbol`
 //! - `\boxed{..}` (kotak keliling via [`MathNode::Enclose`])
 //! - `\pmod{}` / `\bmod` (operator modulo)
+//! - `\genfrac{ldelim}{rdelim}{rule}{style}{num}{den}` (KaTeX): delim
+//!   kosong = tanpa delimiter, rule 0 = stack tanpa bar, style 0-3
+//! - `\xrightarrow[below]{above}` / `\xleftarrow[below]{above}`
+//!   (amsmath/KaTeX) — panah dengan script atas/bawah
+//! - `\smash[tb]{..}` — argumen opsional ditoleransi, body dilewati
+//!   apa adanya (pass-through)
 //! - 330+ simbol (`\pi \sum \int \oplus \subseteq \Rightarrow
 //!   \top \bot \oslash \boxplus \dashrightarrow ...`)
 
@@ -490,6 +496,11 @@ pub const KNOWN_COMMANDS: &[&str] = &[
     "sphericalangle",
     "diagup",
     "diagdown",
+    // --- perintah struktural baru v1.0.5 ---
+    "genfrac",
+    "xrightarrow",
+    "xleftarrow",
+    "smash",
 ];
 
 /// Daftar environment yang dikenali [`Parser::parse_env`] (untuk saran
@@ -790,6 +801,54 @@ impl Parser {
             Tok::Close => Err(self.err("'}' tidak terduga sebagai argumen")),
             Tok::Sup | Tok::Sub => Err(self.err("'^'/'_' tidak terduga sebagai argumen")),
         }
+    }
+
+    /// Isi argumen opsional `[...]` — diparse PENUH dengan grammar math
+    /// (sub-parser pada slice token, jadi posisi error tetap absolut).
+    /// Mengembalikan `None` bila token berikutnya bukan `[`. Dipakai
+    /// `\xrightarrow[below]{..}` dan `\smash[tb]{..}` (v1.0.5).
+    fn parse_bracket_arg(&mut self, cmd: &str) -> Result<Option<MathNode>, LatexError> {
+        if !matches!(self.peek(), Some(Tok::Char('['))) {
+            return Ok(None);
+        }
+        self.next(); // konsumsi '['
+        // cari ']' penutup di level brace-depth 0 (perilaku sama dengan
+        // pemindaian argumen opsional LaTeX)
+        let mut depth = 0usize;
+        let mut close_off = None;
+        for (off, t) in self.tokens[self.pos..].iter().enumerate() {
+            match t {
+                Tok::Open => depth += 1,
+                Tok::Close => depth = depth.saturating_sub(1),
+                Tok::Char(']') if depth == 0 => {
+                    close_off = Some(off);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let off = match close_off {
+            Some(o) => o,
+            None => return Err(self.err(format!("']' tidak ditemukan untuk \\{cmd}["))),
+        };
+        let mut sub = Parser {
+            tokens: self.tokens[self.pos..self.pos + off].to_vec(),
+            positions: self.positions[self.pos..self.pos + off].to_vec(),
+            pos: 0,
+            warnings: std::mem::take(&mut self.warnings),
+        };
+        let items = sub.parse_sequence()?;
+        if sub.pos < sub.tokens.len() {
+            // sisa token = '}' liar sebelum ']' — sama seperti top-level
+            return Err(LatexError {
+                message: "tanda '}' tidak dipasangkan".into(),
+                position: Some(sub.positions.get(sub.pos).copied().unwrap_or(0)),
+                command: None,
+            });
+        }
+        self.warnings.append(&mut sub.warnings);
+        self.pos += off + 1; // +1 = konsumsi ']'
+        Ok(Some(MathNode::Row(items)))
     }
 
     /// Ambil nama environment dari argumen `{matrix}` dst.
@@ -1348,6 +1407,104 @@ impl Parser {
                     display: true,
                 })
             }
+            // --- perintah struktural v1.0.5 ---
+            "genfrac" => {
+                // \genfrac{ldelim}{rdelim}{rulethickness}{style}{num}{den}
+                // (KaTeX, 6 argumen). Pemetaan:
+                // - delim kosong -> tanpa delimiter; 1 karakter -> Symbol
+                //   di Row pembungkus (tinggi delim tidak mengikuti frac —
+                //   penyederhanaan, karena tidak ada node delimiter
+                //   tinggi-variabel di luar Matrix);
+                // - rule thickness bernilai 0 ("0pt", "0", "0.0em", ...)
+                //   -> Stack dua baris TANPA bar (padanan {num \atop den});
+                //   selain itu Frac dengan bar standar (tebal argumen
+                //   diabaikan — Frac selalu menggambar bar tetap);
+                // - style: 0 = \displaystyle, 1-3 = \textstyle (Style);
+                //   kosong/tak dikenal = warisi konteks.
+                let ldelim = arg_text(&self.parse_arg()?);
+                let rdelim = arg_text(&self.parse_arg()?);
+                let rule = arg_text(&self.parse_arg()?);
+                let style = arg_text(&self.parse_arg()?);
+                let num = self.parse_arg()?;
+                let den = self.parse_arg()?;
+                let ldel = self.genfrac_delim(&ldelim, "kiri")?;
+                let rdel = self.genfrac_delim(&rdelim, "kanan")?;
+                let inner = if matches!(parse_size_value(&rule), Some(v) if v == 0.0) {
+                    // num/den dipakai langsung sebagai baris stack — argumen
+                    // grup sudah berupa Row (Stack[Row[num], Row[den]])
+                    MathNode::Stack { rows: vec![num, den] }
+                } else {
+                    MathNode::Frac {
+                        num: Box::new(num),
+                        den: Box::new(den),
+                    }
+                };
+                let styled = match genfrac_style(&style) {
+                    Some(display) => MathNode::Style {
+                        body: Box::new(inner),
+                        display,
+                    },
+                    None => inner,
+                };
+                let mut items = Vec::new();
+                if let Some((ch, class)) = ldel {
+                    items.push(MathNode::Symbol { ch, class });
+                }
+                items.push(styled);
+                if let Some((ch, class)) = rdel {
+                    items.push(MathNode::Symbol { ch, class });
+                }
+                if items.len() == 1 {
+                    Ok(items.pop().unwrap())
+                } else {
+                    Ok(MathNode::Row(items))
+                }
+            }
+            "xrightarrow" | "xleftarrow" => {
+                // Panah extensible \xrightarrow[below]{above} /
+                // \xleftarrow[below]{above} (amsmath/KaTeX): argumen
+                // opsional [below] + argumen wajib {above} (boleh kosong).
+                // Pemetaan: Style{display:true} + Limits{base: panah,
+                // sub: below, sup: above} — pola yang sama dengan
+                // \overset/\underset, supaya script tetap di bawah/atas
+                // panah di konteks apa pun (Limits polos akan degrade ke
+                // samping saat text style). Panah digambar satu glyph
+                // (tidak extensible — penyederhanaan).
+                let below = self.parse_bracket_arg(cmd)?;
+                let above = self.parse_arg()?;
+                let ch = if cmd == "xrightarrow" { '→' } else { '←' };
+                let sub = match below {
+                    Some(b) if !is_empty_row(&b) => Some(Box::new(b)),
+                    _ => None,
+                };
+                let sup = if is_empty_row(&above) {
+                    None
+                } else {
+                    Some(Box::new(above))
+                };
+                Ok(MathNode::Style {
+                    body: Box::new(MathNode::Limits {
+                        base: Box::new(MathNode::Symbol {
+                            ch,
+                            class: SymbolClass::Relation,
+                        }),
+                        sub,
+                        sup,
+                    }),
+                    display: true,
+                })
+            }
+            "smash" => {
+                // \smash[tb]{body}: body dirender natural tanpa
+                // kontribusi tinggi/kedalaman. Node MathNode yang ada
+                // tidak membawa flag metrik (Phantom = tak terlihat),
+                // jadi: argumen opsional [tb] ditoleransi (diabaikan),
+                // body dilewati apa adanya — pass-through. Visual smash
+                // penuh butuh dukungan layout (Partial, v1.0.5).
+                let _flags = self.parse_bracket_arg(cmd)?;
+                let body = self.parse_arg()?;
+                Ok(body)
+            }
             "substack" => match self.peek().cloned() {
                 Some(Tok::Open) => {
                     self.next();
@@ -1425,6 +1582,26 @@ impl Parser {
             mark,
         })
     }
+
+    /// Delimiter `\genfrac` dari teks argumen: kosong -> None, satu
+    /// karakter -> Some((char, class)); lebih dari satu -> error.
+    fn genfrac_delim(
+        &self,
+        text: &str,
+        sisi: &str,
+    ) -> Result<Option<(char, SymbolClass)>, LatexError> {
+        let mut chars = text.chars();
+        let first = match chars.next() {
+            None => return Ok(None),
+            Some(c) => c,
+        };
+        if chars.next().is_some() {
+            return Err(self.err(format!(
+                "delimiter {sisi} \\genfrac harus satu karakter atau kosong"
+            )));
+        }
+        Ok(Some((first, classify_delim(first))))
+    }
 }
 
 /// Kumpulkan semua char dari node (untuk nama environment).
@@ -1438,6 +1615,83 @@ fn collect_chars(node: &MathNode, out: &mut String) {
         }
         _ => {}
     }
+}
+
+/// Kumpulkan teks mentah dari argumen terparse — dipakai argumen
+/// `\genfrac` yang berupa spesifikasi (delim/rule/style), bukan konten.
+fn arg_text(node: &MathNode) -> String {
+    let mut s = String::new();
+    collect_chars(node, &mut s);
+    s
+}
+
+/// Parse nilai dimensi ("0pt", "0.4em", "1.2", ...) -> f32. Unit (huruf
+/// setelah angka) diabaikan — `\genfrac` hanya membedakan 0 vs bukan 0.
+/// `None` = kosong atau tidak terparse.
+fn parse_size_value(s: &str) -> Option<f32> {
+    let s = s.trim();
+    let mut chars = s.chars().peekable();
+    let mut neg = false;
+    match chars.peek() {
+        Some('-') => {
+            neg = true;
+            chars.next();
+        }
+        Some('+') => {
+            chars.next();
+        }
+        _ => {}
+    }
+    let mut int_part = String::new();
+    while matches!(chars.peek(), Some(c) if c.is_ascii_digit()) {
+        int_part.push(chars.next().unwrap());
+    }
+    let mut frac_part = String::new();
+    if chars.peek() == Some(&'.') {
+        chars.next();
+        while matches!(chars.peek(), Some(c) if c.is_ascii_digit()) {
+            frac_part.push(chars.next().unwrap());
+        }
+    }
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    // sisanya harus unit huruf (pt, em, ex, mu, ...) — kalau ada karakter
+    // lain, anggap tidak terparse
+    if !chars.all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut num: f32 = 0.0;
+    for c in int_part.chars() {
+        num = num * 10.0 + (c as u8 - b'0') as f32;
+    }
+    let mut scale = 0.1;
+    for c in frac_part.chars() {
+        num += (c as u8 - b'0') as f32 * scale;
+        scale *= 0.1;
+    }
+    if neg {
+        num = -num;
+    }
+    Some(num)
+}
+
+/// Style argumen `\genfrac` ("0".."3" / kosong) -> flag display untuk
+/// [`MathNode::Style`]: 0 = \displaystyle, 1-3 = \textstyle/\scriptstyle/
+/// \scriptscriptstyle (semuanya text). Kosong/tak dikenal -> None
+/// (warisi konteks).
+fn genfrac_style(s: &str) -> Option<bool> {
+    match s {
+        "0" => Some(true),
+        "1" | "2" | "3" => Some(false),
+        _ => None,
+    }
+}
+
+/// Row kosong (hasil grup `{}`) — dipakai `\xrightarrow` untuk membedakan
+/// argumen kosong (tanpa script) dari argumen berisi.
+fn is_empty_row(node: &MathNode) -> bool {
+    matches!(node, MathNode::Row(items) if items.is_empty())
 }
 
 fn thin_space(cmd: &str) -> f32 {
@@ -3679,5 +3933,320 @@ mod tests {
                 "glyph kosong untuk {tex_src}"
             );
         }
+    }
+
+    // ------------------------------------------------------------------
+    // \genfrac (v1.0.5)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn genfrac_default_rule_plain_frac() {
+        // rule kosong (default) -> Frac dengan bar; style kosong -> warisi
+        let n = parse(r"\genfrac{}{}{}{}{a}{b}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Frac { num, den } => {
+                    assert!(matches!(**num, MathNode::Row(ref r)
+                        if matches!(r[0], MathNode::Symbol { ch: 'a', .. })));
+                    assert!(matches!(**den, MathNode::Row(ref r)
+                        if matches!(r[0], MathNode::Symbol { ch: 'b', .. })));
+                }
+                other => panic!("harus Frac, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn genfrac_zero_rule_barless_stack() {
+        // rule bernilai 0 (unit apa pun) -> Stack dua baris tanpa bar
+        for rule in ["0pt", "0", "0.0em", "0ex"] {
+            let src = format!(r"\genfrac{{}}{{}}{{{rule}}}{{}}{{a}}{{b}}");
+            let n = parse(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+            match n {
+                MathNode::Row(items) => match &items[0] {
+                    MathNode::Stack { rows } => {
+                        assert_eq!(rows.len(), 2, "{src}");
+                        assert!(matches!(rows[0], MathNode::Row(ref r)
+                            if matches!(r[0], MathNode::Symbol { ch: 'a', .. })));
+                        assert!(matches!(rows[1], MathNode::Row(ref r)
+                            if matches!(r[0], MathNode::Symbol { ch: 'b', .. })));
+                    }
+                    other => panic!("rule {rule} -> {other:?}"),
+                },
+                _ => panic!("harus Row"),
+            }
+        }
+    }
+
+    #[test]
+    fn genfrac_delims_wrap_in_row() {
+        // delim [ ] + style 0 (displaystyle) -> Row[Symbol, Style{Frac}, Symbol]
+        let n = parse(r"\genfrac{[}{]}{0.4pt}{0}{a}{b}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => {
+                    assert_eq!(inner.len(), 3);
+                    assert_eq!(inner[0], MathNode::Symbol { ch: '[', class: Open });
+                    assert_eq!(inner[2], MathNode::Symbol { ch: ']', class: Close });
+                    match &inner[1] {
+                        MathNode::Style { display, body } => {
+                            assert!(display, "style 0 = displaystyle");
+                            assert!(matches!(**body, MathNode::Frac { .. }));
+                        }
+                        other => panic!("tengah harus Style{{Frac}}, dapat {other:?}"),
+                    }
+                }
+                other => panic!("harus Row pembungkus, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        // style 1-3 = text style
+        let n2 = parse(r"\genfrac{(}{)}{1pt}{2}{a}{b}").unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => match &inner[1] {
+                    MathNode::Style { display, .. } => assert!(!display, "style 2 = textstyle"),
+                    other => panic!("harus Style, dapat {other:?}"),
+                },
+                other => panic!("harus Row pembungkus, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn genfrac_curly_delims_and_single_token_args() {
+        // \{ \} sebagai delim + argumen delim satu token tanpa kurung
+        let n = parse(r"\genfrac{\{}{\}}{0pt}{}{n}{k}").unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => {
+                    assert!(matches!(inner[0], MathNode::Symbol { ch: '{', class: Open }));
+                    assert!(matches!(inner[1], MathNode::Stack { .. }));
+                    assert!(matches!(inner[2], MathNode::Symbol { ch: '}', class: Close }));
+                }
+                other => panic!("harus Row pembungkus, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+        let n2 = parse(r"\genfrac(){0pt}{}{a}{b}").unwrap();
+        match n2 {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Row(inner) => {
+                    assert!(matches!(inner[0], MathNode::Symbol { ch: '(', class: Open }));
+                    assert!(matches!(inner[1], MathNode::Stack { .. }));
+                    assert!(matches!(inner[2], MathNode::Symbol { ch: ')', class: Close }));
+                }
+                other => panic!("harus Row pembungkus, dapat {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn genfrac_missing_args_error() {
+        for src in [r"\genfrac{[}{]}", r"\genfrac{[}{]}{0pt}", r"\genfrac{[}{]}{0pt}{0}{a}"] {
+            let err = parse(src).unwrap_err();
+            assert!(err.message.contains("argumen hilang"), "{src}: {err}");
+            assert!(err.position.is_some());
+        }
+    }
+
+    #[test]
+    fn genfrac_multichar_delim_error() {
+        let err = parse(r"\genfrac{ab}{)}{0pt}{}{a}{b}").unwrap_err();
+        assert!(err.message.contains("satu karakter"), "err = {err}");
+    }
+
+    // ------------------------------------------------------------------
+    // \xrightarrow / \xleftarrow (v1.0.5)
+    // ------------------------------------------------------------------
+
+    /// Bongkar node panah extensible -> (char panah, sub, sup).
+    fn xarrow_of(src: &str) -> (char, Option<Box<MathNode>>, Option<Box<MathNode>>) {
+        let n = parse(src).unwrap();
+        match n {
+            MathNode::Row(items) => match &items[0] {
+                MathNode::Style { display, body } => {
+                    assert!(display, "{src} harus paksa display (limits)");
+                    match &**body {
+                        MathNode::Limits { base, sub, sup } => match &**base {
+                            MathNode::Symbol { ch, class } => {
+                                assert_eq!(*class, SymbolClass::Relation, "{src}");
+                                (*ch, sub.clone(), sup.clone())
+                            }
+                            other => panic!("{src} base -> {other:?}"),
+                        },
+                        other => panic!("{src} -> {other:?}"),
+                    }
+                }
+                other => panic!("{src} -> {other:?}"),
+            },
+            _ => panic!("harus Row"),
+        }
+    }
+
+    #[test]
+    fn xrightarrow_above_only() {
+        let (ch, sub, sup) = xarrow_of(r"\xrightarrow{f}");
+        assert_eq!(ch, '→');
+        assert!(sub.is_none(), "tanpa [..] = tanpa below");
+        let sup = sup.expect("above harus ada");
+        assert!(matches!(*sup, MathNode::Row(ref r)
+            if matches!(r[0], MathNode::Symbol { ch: 'f', .. })));
+    }
+
+    #[test]
+    fn xleftarrow_base() {
+        let (ch, sub, sup) = xarrow_of(r"\xleftarrow{f}");
+        assert_eq!(ch, '←');
+        assert!(sub.is_none() && sup.is_some());
+    }
+
+    #[test]
+    fn xarrow_both_args() {
+        let (ch, sub, sup) = xarrow_of(r"\xrightarrow[g]{f}");
+        assert_eq!(ch, '→');
+        let sub = sub.expect("below harus ada");
+        let sup = sup.expect("above harus ada");
+        assert!(matches!(*sub, MathNode::Row(ref r)
+            if matches!(r[0], MathNode::Symbol { ch: 'g', .. })));
+        assert!(matches!(*sup, MathNode::Row(ref r)
+            if matches!(r[0], MathNode::Symbol { ch: 'f', .. })));
+    }
+
+    #[test]
+    fn xarrow_empty_args() {
+        // [] kosong & {} kosong — tanpa script sama sekali
+        let (_, sub, sup) = xarrow_of(r"\xrightarrow[]{f}");
+        assert!(sub.is_none(), "[] kosong = tanpa below");
+        assert!(sup.is_some());
+        let (_, sub, sup) = xarrow_of(r"\xrightarrow[]{}");
+        assert!(sub.is_none() && sup.is_none(), "kedua argumen kosong");
+    }
+
+    #[test]
+    fn xarrow_bracket_arg_full_grammar() {
+        // isi [..] diparse penuh (bukan char mentah): frac dikenali
+        let (ch, sub, _) = xarrow_of(r"\xrightarrow[\frac{1}{2}]{x}");
+        assert_eq!(ch, '→');
+        let sub = sub.expect("below harus ada");
+        assert!(matches!(*sub, MathNode::Row(ref r)
+            if matches!(r[0], MathNode::Frac { .. })));
+    }
+
+    #[test]
+    fn xarrow_missing_required_arg_error() {
+        let err = parse(r"\xrightarrow").unwrap_err();
+        assert!(err.message.contains("argumen hilang"), "err = {err}");
+        let err2 = parse(r"\xrightarrow[f]").unwrap_err();
+        assert!(err2.message.contains("argumen hilang"), "err2 = {err2}");
+        // [ tanpa penutup
+        let err3 = parse(r"\xrightarrow[f").unwrap_err();
+        assert!(err3.message.contains("']' tidak ditemukan"), "err3 = {err3}");
+    }
+
+    // ------------------------------------------------------------------
+    // \smash (v1.0.5) — pass-through
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn smash_passthrough_body() {
+        // body dari grup {} dibungkus Row oleh parse_arg — identik dengan
+        // parse grup polos "{x^2}"
+        let body = parse("{x^2}").unwrap();
+        for src in [
+            r"\smash{x^2}",
+            r"\smash[t]{x^2}",
+            r"\smash[b]{x^2}",
+            r"\smash[tb]{x^2}",
+            r"\smash[]{x^2}",
+        ] {
+            let n = parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+            assert_eq!(n, body, "{src} harus pass-through body");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Layout smoke v1.0.5: genfrac / xarrow / smash lewat pipeline penuh
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn genfrac_layout_bar_and_barless() {
+        let font = crate::glyphfont::MathFont::builtin_only();
+        // rule default -> 1 bar; delim [ ]
+        let with_bar = parse(r"\genfrac{[}{]}{}{}{a}{b}").unwrap();
+        let lw = crate::layout::layout(&with_bar, &font, crate::DEFAULT_FONT_SIZE);
+        assert!(lw.glyph_count() >= 3, "a b + delim = >= 3 glyph");
+        let rules = lw
+            .elems
+            .iter()
+            .filter(|e| matches!(e, crate::layout::LayoutElem::Rule { .. }))
+            .count();
+        assert_eq!(rules, 1, "genfrac default = 1 bar");
+        // rule 0 -> tanpa bar sama sekali
+        let barless = parse(r"\genfrac{}{}{0pt}{}{a}{b}").unwrap();
+        let lb = crate::layout::layout(&barless, &font, crate::DEFAULT_FONT_SIZE);
+        let rules2 = lb
+            .elems
+            .iter()
+            .filter(|e| matches!(e, crate::layout::LayoutElem::Rule { .. }))
+            .count();
+        assert_eq!(rules2, 0, "genfrac rule 0 = tanpa bar");
+        assert_eq!(lb.glyph_count(), 2);
+    }
+
+    #[test]
+    fn xarrow_layout_scripts_above_below() {
+        let font = crate::glyphfont::MathFont::builtin_only();
+        let node = parse(r"\xrightarrow[g]{f}").unwrap();
+        let l = crate::layout::layout(&node, &font, crate::DEFAULT_FONT_SIZE);
+        let glyphs: Vec<(char, f32)> = l
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                crate::layout::LayoutElem::Glyph { ch, y, .. } => Some((*ch, *y)),
+                _ => None,
+            })
+            .collect();
+        let arrow_y = glyphs.iter().find(|g| g.0 == '→').expect("panah ada").1;
+        let f_y = glyphs.iter().find(|g| g.0 == 'f').expect("above ada").1;
+        let g_y = glyphs.iter().find(|g| g.0 == 'g').expect("below ada").1;
+        assert!(f_y > arrow_y, "above di atas panah: {glyphs:?}");
+        assert!(g_y < arrow_y, "below di bawah panah: {glyphs:?}");
+        // di text style tetap atas/bawah (Style{display:true} paksa limits)
+        let n2 = parse(r"\textstyle \xrightarrow[g]{f}").unwrap();
+        let l2 = crate::layout::layout(&n2, &font, crate::DEFAULT_FONT_SIZE);
+        let glyphs2: Vec<(char, f32)> = l2
+            .elems
+            .iter()
+            .filter_map(|e| match e {
+                crate::layout::LayoutElem::Glyph { ch, y, .. } => Some((*ch, *y)),
+                _ => None,
+            })
+            .collect();
+        let arrow_y2 = glyphs2.iter().find(|g| g.0 == '→').expect("panah ada").1;
+        let f_y2 = glyphs2.iter().find(|g| g.0 == 'f').expect("above ada").1;
+        let g_y2 = glyphs2.iter().find(|g| g.0 == 'g').expect("below ada").1;
+        assert!(f_y2 > arrow_y2 && g_y2 < arrow_y2, "{glyphs2:?}");
+        // \xleftarrow juga ter-layout
+        let l3 = crate::layout::layout(
+            &parse(r"\xleftarrow[g]{f}").unwrap(),
+            &font,
+            crate::DEFAULT_FONT_SIZE,
+        );
+        assert!(l3.glyph_count() == 3 && l3.width > 0.0);
+    }
+
+    #[test]
+    fn smash_layout_renders_body() {
+        let font = crate::glyphfont::MathFont::builtin_only();
+        let n = parse(r"\smash{ab}").unwrap();
+        let l = crate::layout::layout(&n, &font, crate::DEFAULT_FONT_SIZE);
+        let plain =
+            crate::layout::layout(&parse("{ab}").unwrap(), &font, crate::DEFAULT_FONT_SIZE);
+        assert_eq!(l, plain, "smash pass-through = layout identik dengan body");
+        assert_eq!(l.glyph_count(), 2);
     }
 }

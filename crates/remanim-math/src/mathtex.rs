@@ -371,4 +371,60 @@ mod tests {
             child.fill_color
         );
     }
+
+    // ------------------------------------------------------------------
+    // Perintah struktural v1.0.5: genfrac / xarrow / smash lewat
+    // mobject MathTex penuh
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn mathtex_genfrac_renders() {
+        for tex_src in [
+            r"\genfrac{}{}{0pt}{}{a}{b}",
+            r"\genfrac{[}{]}{0.4pt}{0}{n}{k}",
+            r"\genfrac{\{}{\}}{}{1}{x}{y}",
+        ] {
+            let m = MathTex::new(tex_src)
+                .unwrap_or_else(|e| panic!("render gagal untuk {tex_src}: {e}"));
+            assert!(m.len() > 0, "{tex_src} harus punya submobject");
+        }
+        // genfrac ber-delim lebih lebar dari isi saja (delimiter kiri/kanan)
+        let with_delim = MathTex::new(r"\genfrac{[}{]}{0.4pt}{0}{a}{b}").unwrap();
+        let plain = MathTex::new(r"\frac{a}{b}").unwrap();
+        assert!(
+            with_delim.vm.width() > plain.vm.width(),
+            "delimiter menambah lebar: {} vs {}",
+            with_delim.vm.width(),
+            plain.vm.width()
+        );
+    }
+
+    #[test]
+    fn mathtex_xarrow_renders() {
+        let m = MathTex::new(r"A \xrightarrow[k]{f} B \xleftarrow[g]{} C")
+            .expect("xarrow render gagal");
+        assert!(m.len() > 6, "xarrow minimal panah + script: {}", m.len());
+        // formula dengan panah lebih lebar dari teks polos tanpa panah
+        let plain = MathTex::new(r"A B C").unwrap();
+        assert!(
+            m.vm.width() > plain.vm.width(),
+            "panah + script harus menambah lebar: {} vs {}",
+            m.vm.width(),
+            plain.vm.width()
+        );
+    }
+
+    #[test]
+    fn mathtex_smash_renders() {
+        let m = MathTex::new(r"\smash{x^2}").expect("smash render gagal");
+        // pass-through: body tetap digambar
+        assert!(m.len() >= 2, "smash body tetap digambar: {}", m.len());
+        let plain = MathTex::new(r"x^2").unwrap();
+        assert!(
+            (m.vm.width() - plain.vm.width()).abs() < 1e-3,
+            "smash pass-through = ukuran body: {} vs {}",
+            m.vm.width(),
+            plain.vm.width()
+        );
+    }
 }

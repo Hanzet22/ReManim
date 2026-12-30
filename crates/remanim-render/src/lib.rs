@@ -6,8 +6,8 @@
 //! - `photo` : export foto PNG transparan / JPEG + **APNG** animasi
 //! - `video` : frame -> MP4 / WebM / GIF / PNG sequence
 //! - `gpu`   : render offscreen via **OpenGL** (feature `opengl`) dan
-//!             **Vulkan** (feature `vulkan`) dengan fallback software
-//!             satu API — arsitektur ala ManimGL
+//!   **Vulkan** (feature `vulkan`) dengan fallback software satu API —
+//!   arsitektur ala ManimGL
 
 pub mod gpu;
 pub mod photo;

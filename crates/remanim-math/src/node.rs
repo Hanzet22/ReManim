@@ -73,6 +73,21 @@ pub enum MathNode {
         rows: Vec<Vec<MathNode>>,
         delim: MatrixDelim,
     },
+    /// Tabel dengan alignment sel eksplisit — padanan
+    /// `mtable@columnalign` / `mtable@rowalign` MathML. Layout seperti
+    /// [`MathNode::Matrix`] dengan perataan per-kolom (horizontal) dan
+    /// per-baris (vertikal); tanpa attr ini parser menghasilkan
+    /// [`MathNode::Matrix`] biasa.
+    Table {
+        rows: Vec<Vec<MathNode>>,
+        delim: MatrixDelim,
+        /// Perataan horizontal per kolom (daftar lebih pendek dari
+        /// jumlah kolom: nilai TERAKHIR diulang untuk kolom sisanya).
+        colalign: Vec<ColAlign>,
+        /// Perataan vertikal per baris (daftar lebih pendek dari jumlah
+        /// baris: nilai TERAKHIR diulang untuk baris sisanya).
+        rowalign: Vec<RowAlign>,
+    },
     /// Spasi horizontal dalam em.
     Space(f32),
     /// Mode math/text style — padanan `\displaystyle` / `\textstyle`.
@@ -178,6 +193,34 @@ pub enum MatrixDelim {
     Cases,
     /// `vmatrix` — bar vertikal `| |` (determinan).
     Bar,
+}
+
+/// Perataan horizontal sel per kolom — padanan `mtable@columnalign`
+/// MathML (nilai `left` / `center` / `right`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColAlign {
+    /// Sel rata kiri pada kolomnya.
+    Left,
+    /// Sel ter-center pada kolomnya (default).
+    Center,
+    /// Sel rata kanan pada kolomnya.
+    Right,
+}
+
+/// Perataan vertikal sel per baris — padanan `mtable@rowalign` MathML
+/// (nilai `top` / `bottom` / `center` / `baseline`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAlign {
+    /// Tepi atas sel sejajar dengan tepi atas band baris.
+    Top,
+    /// Sel ter-center vertikal pada band baris (default layout).
+    Center,
+    /// Tepi bawah sel sejajar dengan tepi bawah band baris.
+    Bottom,
+    /// Baseline sel sejajar — di-layout fallback ke [`RowAlign::Center`]
+    /// (band layout tidak menyimpan info baseline antar cell; fallback
+    /// terdokumentasi sebagai approximasi).
+    Baseline,
 }
 
 impl MathNode {

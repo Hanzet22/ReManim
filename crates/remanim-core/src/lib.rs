@@ -13,6 +13,8 @@
 //! - [`value_tracker`]: ValueTracker untuk animasi parameter
 //! - [`align`]: align data antar VMobject (inti `Transform`)
 //! - [`rate_functions`]: fungsi easing untuk animasi
+//! - [`vectorfield`]: VectorField — bidang vektor panah 2D
+//!   (padanan `ArrowVectorField` ManimCE)
 
 pub mod align;
 pub mod axes;
@@ -26,6 +28,7 @@ pub mod rate_functions;
 pub mod shapes;
 pub mod three;
 pub mod value_tracker;
+pub mod vectorfield;
 
 pub use align::align_data;
 pub use axes::{Axes, NumberLine};
@@ -45,3 +48,7 @@ pub use point::Point3D;
 pub use shapes::{circle, line, rectangle, square};
 pub use three::{sort_by_depth, Camera3D};
 pub use value_tracker::ValueTracker;
+pub use vectorfield::{
+    linear_length_func, sqrt_length_func, vector_field, VectorField, DEFAULT_COLOR_GRADIENT,
+    DEFAULT_STEP_LENGTH, DEFAULT_VECTOR_FIELD_STROKE_WIDTH,
+};

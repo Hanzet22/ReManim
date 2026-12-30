@@ -12,6 +12,9 @@
 //!   dijalankan oleh `Scene::update_updaters` / `Scene::frame_at_time`.
 
 use remanim_core::mobject::VMobject;
+use remanim_core::point::Point3D;
+
+use crate::camera::{SceneCamera, PHI_LIMIT};
 
 /// Padanan `ValueTracker` Manim: tracker satu nilai (dipakai updater
 /// untuk menyimpan state numerik antar frame).
@@ -91,6 +94,72 @@ impl Updater for RedrawUpdater {
             if i < mobjects.len() {
                 mobjects[i] = (self.f)(alpha);
             }
+        }
+    }
+}
+
+/// Padanan pemakaian [`ValueTracker`] untuk menggerakkan kamera (Manim:
+/// `tracker = ValueTracker(theta)` + updater yang mengubah
+/// `self.camera` tiap frame).
+///
+/// Catatan integrasi: trait [`Updater`] hanya menerima `&mut [VMobject]`
+/// (`update_mobjects`) — state kamera scene tidak dilewatkan registry —
+/// sehingga tracker ini **tidak** diimplementasikan sebagai `Updater`
+/// dan tidak bisa dipasang lewat `Scene::add_updater`; integrasi otomatis
+/// ke pipeline frame `Scene` butuh perubahan scene.rs (di luar cakupan).
+/// Pemakaian manual per-frame oleh driver render:
+///
+/// ```ignore
+/// tracker.interpolate_to(target, alpha);   // atau set_theta
+/// scene.set_camera(tracker.camera());      // sebelum render_frame
+/// ```
+pub struct CameraTracker {
+    /// Tracker theta (radian) — sumber nilai animasi kamera.
+    pub theta: ValueTracker,
+    /// Elevasi kamera (radian); hasil [`CameraTracker::camera`] selalu
+    /// di-clamp ±[`crate::camera::PHI_LIMIT`] (±89°).
+    pub phi: f32,
+    /// Faktor zoom viewport.
+    pub zoom: f32,
+    /// Titik scene di tengah viewport (padanan pan kamera scene).
+    pub pan: Point3D,
+}
+
+impl CameraTracker {
+    /// Tracker kamera depan dengan theta awal `theta` (radian).
+    pub fn new(theta: f64) -> Self {
+        Self {
+            theta: ValueTracker::new(theta),
+            phi: 0.0,
+            zoom: 1.0,
+            pan: Point3D::ZERO,
+        }
+    }
+
+    /// Nilai theta tracker (radian).
+    pub fn get_theta(&self) -> f64 {
+        self.theta.get()
+    }
+
+    /// Set theta langsung (radian).
+    pub fn set_theta(&mut self, theta: f64) {
+        self.theta.set(theta);
+    }
+
+    /// Interpolasi theta menuju `target` dengan faktor `alpha`
+    /// (delegasi [`ValueTracker::interpolate_to`]).
+    pub fn interpolate_to(&mut self, target: f64, alpha: f64) {
+        self.theta.interpolate_to(target, alpha);
+    }
+
+    /// State kamera scene dari nilai tracker saat ini — theta dari
+    /// tracker, phi di-clamp ±89°, zoom/pan apa adanya.
+    pub fn camera(&self) -> SceneCamera {
+        SceneCamera {
+            zoom: self.zoom,
+            pan: self.pan,
+            theta: self.theta.get() as f32,
+            phi: self.phi.clamp(-PHI_LIMIT, PHI_LIMIT),
         }
     }
 }
@@ -225,6 +294,37 @@ mod tests {
         scene.add_updater(always_redraw(|_| circle(Point3D::ZERO, 1.0)));
         scene.update_updaters(0.0, 1.0);
         assert_eq!(scene.mobjects[0].num_curves(), 4, "tanpa .at() tak mengubah");
+    }
+
+    #[test]
+    fn camera_tracker_binds_theta_to_camera() {
+        let mut tr = CameraTracker::new(0.5);
+        assert!((tr.camera().theta - 0.5).abs() < 1e-6, "theta awal");
+        tr.set_theta(1.5);
+        assert!((tr.get_theta() - 1.5).abs() < 1e-9, "set_theta");
+        tr.interpolate_to(std::f64::consts::TAU, 0.5);
+        let expected = 1.5 + (std::f64::consts::TAU - 1.5) * 0.5;
+        assert!((tr.get_theta() - expected).abs() < 1e-9, "interpolate_to");
+        assert!(
+            (tr.camera().theta as f64 - expected).abs() < 1e-6,
+            "camera pakai tracker"
+        );
+        // phi di-clamp ke ±89° pada hasil camera()
+        tr.phi = 2.0;
+        assert!(
+            (tr.camera().phi - crate::camera::PHI_LIMIT).abs() < 1e-6,
+            "phi clamp"
+        );
+        // zoom/pan diteruskan apa adanya
+        tr.phi = 0.2;
+        tr.zoom = 3.0;
+        tr.pan = Point3D::new(1.0, -2.0, 0.0);
+        let cam = tr.camera();
+        assert!((cam.zoom - 3.0).abs() < 1e-6, "zoom");
+        assert!(
+            (cam.pan.x - 1.0).abs() < 1e-6 && (cam.pan.y + 2.0).abs() < 1e-6,
+            "pan"
+        );
     }
 
     #[test]
